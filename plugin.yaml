@@ -1,0 +1,18 @@
+manifest_version: 2
+api_version: 1
+name: sessemetry
+label: Sessemetry
+version: 1.4.0
+description: "Session telemetry status bar: tool-call success rate, MCP server health, and context/cost readout for the focused chat. All values come from the live session (gateway RPC + local tool ledger); nothing is configured per-user."
+author: rfran059
+kind: standalone
+license: MIT
+requires_hermes: ">=0.23.3"
+tags:
+  - desktop
+  - observability
+  - sessions
+  - tools
+  - mcp
+provides_hooks:
+  - post_tool_call

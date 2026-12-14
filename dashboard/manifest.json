@@ -1,0 +1,7 @@
+{
+  "name": "sessemetry",
+  "label": "Sessemetry",
+  "description": "Session telemetry backend: per-session tool-call outcomes from the local ledger",
+  "version": "1.4.0",
+  "api": "plugin_api.py"
+}
