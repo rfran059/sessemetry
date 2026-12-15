@@ -575,7 +575,9 @@ class HermesHomeResolutionTest(_HomeMixin):
         api = _load("sessemetry_api_shared", ROOT / "dashboard/plugin_api.py")
         self.assertEqual(self.rec._hermes_home(), api._hermes_home())
         self.assertEqual(self.rec._legacy_home(), api._legacy_home())
-        legacy = Path(tempfile.mkdtemp(prefix="sessemetry-legacy-"))
+        legacy_td = tempfile.TemporaryDirectory(prefix="sessemetry-legacy-")
+        self.addCleanup(legacy_td.cleanup)
+        legacy = Path(legacy_td.name)
         base = legacy / "plugin-data" / "sessemetry"
         base.mkdir(parents=True, exist_ok=True)
         (base / ".upgrade-authorized.000002").write_text(
