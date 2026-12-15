@@ -34,20 +34,18 @@ const glyph = status =>
   status === 'disabled' ? '○' :
   status === 'failed' ? '!' : '·'
 
-const finite = v => {
-  if (typeof v === 'number') return Number.isFinite(v) ? v : null
-  if (typeof v === 'string' && v.trim() !== '') {
-    const n = Number(v)
-    return Number.isFinite(n) ? n : null
-  }
+/** Strict numeric coercion for payload fields: a finite number, or null for
+ * absent/unparseable — never a fabricated zero. Booleans, blanks, nulls,
+ * arrays and objects are MISSING, not coerced (Number(null) === 0 would
+ * fabricate a count). */
+const number = v => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
   return null
 }
 const text = (v, fallback = '') => (typeof v === 'string' && v.trim() ? v : fallback)
-/** Strict numeric coercion for payload fields: a finite number, or NaN for
- * absent/unparseable — never a fabricated zero. Built on number() so
- * booleans, blanks, nulls, arrays and objects are MISSING, not coerced
- * (Number(null) === 0 would fabricate a count). Callers render unknown
- * counts as unknown ('—'), they do not display them as zero. */
+/** NaN-marked variant of number(): callers compare with Number.isFinite()
+ * and render unknown counts as unknown ('—'), never as zero. */
 const n = v => { const x = number(v); return x === null ? NaN : x }
 
 /** Compact duration: "350ms" under a second, "1.2s" / "15s" above. */
@@ -105,6 +103,7 @@ function resolveLiveRates(catalog, model, provider) {
   }
 
   // A confirmed provider is authoritative: if its row is absent, or carries no
+  // price for the model, the result is MISSING — it is never borrowed.
   const active = catalog.providers.find(p => p && p.slug === expected)
   const rates = active ? priceFor(active) : null
   return rates ? { state: PRICE_OK, rates } : { state: PRICE_MISSING, rates: null }
@@ -136,12 +135,14 @@ function estimateCost(usage, catalog) {
     kind = 'paid-equivalent'
   }
   // Unit guard: the estimate divides by 1M. That divisor is the gateway's
+  // per-million contract; a declared unit must match it exactly.
   const PER_MILLION_UNITS = new Set([
     'per_1m_tokens', 'per1mtokens', 'per_million_tokens', 'per_million',
     'per_1m', 'per1m', 'per_million_token', 'per_1m_token',
     'per million tokens', 'per million token', 'per 1m tokens',
   ])
   // Presence matters, not just value: an absent unit field is the verified
+  // legacy unitless spelling; any present unit must be per-million.
   const UNIT_FIELDS = ['unit', 'units', 'pricing_unit']
   const declaredUnits = [rates, effective, rates.paid_equivalent]
     .filter(row => row && typeof row === 'object')
@@ -152,11 +153,12 @@ function estimateCost(usage, catalog) {
       && (declaredUnits.some(u => u === null || !PER_MILLION_UNITS.has(u))
         || new Set(declaredUnits).size !== 1)) return null
 
-  const input = finite(usage.input)
-  const output = finite(usage.output)
+  const input = number(usage.input)
+  const output = number(usage.output)
   // A cache block that reports one side only is not evidence that the other is
-  const readsSeen = finite(usage.cache_read)
-  const writesSeen = finite(usage.cache_write)
+  // zero, so both sides must be present or absent together.
+  const readsSeen = number(usage.cache_read)
+  const writesSeen = number(usage.cache_write)
   if ((readsSeen === null) !== (writesSeen === null)) return null
   if (readsSeen === null) return null
   const reads = readsSeen
@@ -164,12 +166,11 @@ function estimateCost(usage, catalog) {
   if (input === null || output === null || reads === null) return null
   if ([input, output, reads, writes].some(v => v < 0)) return null
   if (input + output + reads + writes === 0) return null
-  // A reported cache-hit percentage without a read count would undercount.
-  if (finite(usage.cache_hit_pct) > 0 && finite(usage.cache_read) === null) return null
 
   const r = [rate(effective.input), rate(effective.output), rate(effective.cache)]
   if (r[0] === null || r[1] === null || (reads > 0 && r[2] === null)) return null
   // Zero-usage components are omitted, never priced at a synthesized free
+  // zero rate.
   let amount = input * r[0] + output * r[1]
   if (reads > 0) amount += reads * r[2]
   if (writes > 0) {
@@ -179,6 +180,7 @@ function estimateCost(usage, catalog) {
   }
   amount /= 1_000_000
   // Totality: finite operands can still overflow in the weighted sum. The
+  // money contract rejects any non-renderable amount.
   if (money(amount) === null) return null
   return { amount, kind }
 }
@@ -254,7 +256,7 @@ function McpChip() {
         if (!s || typeof s !== 'object') throw new Error('malformed server entry in mcp.servers.status')
         if (typeof s.name !== 'string' || !s.name.trim()) throw new Error('malformed server entry in mcp.servers.status')
         if (s.tools !== undefined && s.tools !== null) {
-          const count = finite(s.tools)
+          const count = number(s.tools)
           if (count === null || count < 0 || !Number.isInteger(count)) {
             throw new Error('malformed tool count in mcp.servers.status')
           }
@@ -273,8 +275,9 @@ function McpChip() {
   const servers = Array.isArray(data) ? data : []
   const enabled = servers.filter(s => s.disabled !== true)
   // A missing tool count is unknown, not zero.
-  const counts = enabled.map(s => finite(s.tools))
+  const counts = enabled.map(s => number(s.tools))
   // A partial sum must never be presented as the total: one unknown count makes
+  // the whole count unknown (null).
   const knownCount = enabled.length === 0
     ? 0
     : counts.every(c => c !== null)
@@ -308,7 +311,7 @@ function McpChip() {
     const error = text(s.error)
     const transport = text(s.transport, '?')
     const tr = transport.indexOf('://') >= 0 ? transport.split('://')[0] : transport.slice(0, 12)
-    const toolText = finite(s.tools) === null ? '?t' : `${finite(s.tools)}t`
+    const toolText = number(s.tools) === null ? '?t' : `${number(s.tools)}t`
     rows.push([`${glyph(status)} ${s.name}`, `${error ? 'error' : short} | ${toolText} | ${tr}`])
   }
   const activeCount = servers.filter(s => s.connected === true || text(s.status) === 'connected').length
@@ -337,16 +340,8 @@ function McpChip() {
 }
 
 /* ------------------------------------------------------------------ CTX chip */
-/** Read a counter/charge: real numbers (or numeric strings) only. Booleans,
- * blanks, nulls and objects are MISSING, never a coerced zero. */
-/** A token/charge counter. Only a real, non-negative INTEGER is telemetry:
- * negative and fractional token counts are rejected rather than displayed. */
-const number = v => {
-  if (typeof v === 'number' && Number.isFinite(v)) return v
-  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
-  return null
-}
-/** Token counters are whole, non-negative numbers only. */
+/** Token counters are whole, non-negative integers only; negative and
+ * fractional token counts are rejected rather than displayed. */
 const counter = v => {
   const n = number(v)
   return n !== null && Number.isInteger(n) && n >= 0 ? n : null
@@ -438,6 +433,7 @@ function ContextChip() {
         const usage = normaliseUsage(body)
         if (!usage) throw new Error('malformed session usage reply')
         // Every supplied session identifier must match the focused chat, at any
+        // depth of the reply.
         if (sid && usage.sessions.some(s => s !== sid)) {
           throw new Error('session usage reply is for another session')
         }
@@ -449,6 +445,7 @@ function ContextChip() {
         const code = error && error.code
         const message = String((error && error.message) || error || '')
         // -32601 is the authoritative "method not implemented" signal. The text
+        // fallback only applies when no code was provided.
         const unsupported = code === -32601 || (code === undefined && /unknown method/i.test(message))
         if (!unsupported) throw error
         return validate(await host.request('session.usage', { session_id: sid }))
@@ -472,6 +469,7 @@ function ContextChip() {
   const needsPricing = Boolean(sid && usage && reportedStatus !== 'actual')
   const { data: catalog, isError: pricingFailed } = useQuery({
     // Session + model + provider: a routing change must not reuse another
+    // session's cached live prices.
     queryKey: [ID, 'live-prices', sid || 'none',
       text(usage && usage.model) || 'none', text(usage && usage.provider) || 'any'],
     queryFn: async () => {
@@ -580,12 +578,14 @@ export function chipView(data) {
     : null
   const failed = n(by.error)
   // `other` is the sum of the OBSERVED non-ok, non-error statuses. The
+  // remainder is derived from the totals when the breakdown is complete.
   const otherParts = [by.blocked, by.cancelled, by.timeout, by.other]
     .filter(v => v !== undefined)
   const otherFromParts = otherParts.length && otherParts.every(v => Number.isFinite(n(v)))
     ? otherParts.reduce((sum, v) => sum + n(v), 0)
     : NaN
   // Completeness: the production validator requires sum(by_status) ===
+  // total, so a partial breakdown cannot be trusted.
   const complete = (Object.keys(by).length > 0
     || (total === 0 && ok === 0))
     && Number.isFinite(total) && Number.isFinite(ok)
@@ -656,6 +656,7 @@ function ToolTipBody({ title, rows, fails }) {
 
 function ToolHealthChip() {
   // Ledger rows carry the desktop runtime id of their chat, so scoping the
+  // query to the focused session keeps each chip per-chat.
   const focusedId = useValue(host.state.focusedSessionId)
   const { data, isError } = useQuery({
     queryKey: [ID, 'summary', focusedId],
@@ -667,6 +668,7 @@ function ToolHealthChip() {
         { timeoutMs: 15_000 },
       )
       // A resolved-but-error-shaped or partial body must not be rendered as
+      // a valid summary; validate it before displaying.
       if (!body || typeof body !== 'object') throw new Error('malformed /summary reply')
       if (body.session !== undefined && body.session !== focusedId) {
         throw new Error('/summary replied for another session')
@@ -682,6 +684,7 @@ function ToolHealthChip() {
         if (avg === null || avg < 0) throw new Error('malformed /summary duration')
       }
       // The status breakdown is what the chip actually displays: it must be
+      // present and reconcile with the totals.
       if (body.by_status === undefined) throw new Error('missing /summary status breakdown')
       {
         if (!body.by_status || typeof body.by_status !== 'object') {
@@ -698,6 +701,7 @@ function ToolHealthChip() {
         }
         if (sum !== total) throw new Error('inconsistent /summary counts')
         // `by_status.ok` is the same fact as `ok`: an absent entry counts
+        // as zero, and a present entry must agree.
         if (body.by_status.ok === undefined) {
           if (ok !== 0) throw new Error('inconsistent /summary counts')
         } else if (counter(body.by_status.ok) !== ok) {
@@ -710,6 +714,7 @@ function ToolHealthChip() {
         for (const t of body.top_tools) {
           if (!t || typeof t !== 'object') throw new Error('malformed /summary tool row')
           // Present fields must validate; absent fields simply do not
+          // contribute to the attributed total.
           if (t.failed !== undefined) {
             const failed = counter(t.failed)
             if (failed === null || failed < 0) throw new Error('malformed /summary tool row')
@@ -731,6 +736,7 @@ function ToolHealthChip() {
   const view = isError ? null : chipView(data)
   return jsx(Tip, {
     // The default Tip bubble is bg-foreground/text-background (white with dark
+    // text), so the rows below set text-foreground and card classes.
     className: tipClass,
     label: view
       ? jsx(ToolTipBody, { title: view.summaryTitle, rows: view.rows, fails: view.fails })

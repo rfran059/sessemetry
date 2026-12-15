@@ -9,96 +9,24 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-def _hermes_home():
-    """The Hermes home this process serves. Prefers Hermes' own resolver"""
-    try:
-        from hermes_constants import get_hermes_home
-    except ModuleNotFoundError as exc:
-        if exc.name != "hermes_constants":
-            raise
-        get_hermes_home = None
-    if get_hermes_home is not None:
-        return get_hermes_home()
-    env = os.environ.get("HERMES_HOME", "").strip()
-    if env:
-        return Path(os.path.expanduser(os.path.expandvars(env)))
-    suffix = os.environ.get("HERMES_DATA_DIR_SUFFIX", "")
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA", "").strip() \
-            or str(Path.home() / "AppData" / "Local")
-        return Path(base) / ("hermes" + suffix)
-    return Path.home() / (".hermes" + suffix)
+def _load_shared():
+    """Load the sibling _shared.py regardless of how this module was imported."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "sessemetry_shared", Path(__file__).resolve().parent / "_shared.py")
+    if spec is None or spec.loader is None:
+        raise ImportError
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def _platform_default_home():
-    """Hermes' native platform-default home (no env, no override, no"""
-    suffix = os.environ.get("HERMES_DATA_DIR_SUFFIX", "")
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA", "").strip() \
-            or str(Path.home() / "AppData" / "Local")
-        return Path(base) / ("hermes" + suffix)
-    return Path.home() / (".hermes" + suffix)
-
-
-def _legacy_home():
-    """The legacy-home root for migration. SESSEMETRY_LEGACY_HOME overrides"""
-    override = os.environ.get("SESSEMETRY_LEGACY_HOME", "").strip()
-    if override:
-        return Path(os.path.expanduser(os.path.expandvars(override)))
-    return Path.home() / ".hermes"
-
-
-def _marker_candidates(legacy_home: Path):
-    """All marker generation files, greatest generation last."""
-    base = legacy_home / "plugin-data" / "sessemetry"
-    try:
-        names = [p.name for p in base.glob(".upgrade-authorized*")
-                 if p.is_file()]
-    except OSError:
-        return []
-    # Canonical generation format: bare name = generation 0; suffixed
-    gens = []
-    for name in names:
-        if name == ".upgrade-authorized":
-            gens.append((0, base / name))
-        elif name.startswith(".upgrade-authorized."):
-            suffix = name[len(".upgrade-authorized."):]
-            # ONE canonical grammar: exactly six ASCII digits. Unpadded
-            if len(suffix) == 6 and all("0" <= ch <= "9" for ch in suffix):
-                gens.append((int(suffix), base / name))
-    counts = {}
-    for gen, _path in gens:
-        counts[gen] = counts.get(gen, 0) + 1
-    if any(c > 1 for c in counts.values()):
-        return []  # ambiguous generations: fail closed, never guess
-    gens.sort(key=lambda g: g[0])
-    return [g[1] for g in gens]
-
-
-def _marker_snapshot(legacy_home: Path):
-    """ONE read of the newest marker generation: (named_home,"""
-    candidates = _marker_candidates(legacy_home)
-    if not candidates:
-        return None
-    marker = candidates[-1]
-    try:
-        named = marker.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    if not named:
-        return None
-    parts = named.splitlines()
-    if len(parts) < 2:
-        return None
-    return parts[0].strip(), parts[1].strip(), named, marker
-
-
-def _home_matches(named_home: str, home: Path) -> bool:
-    want = str(home).rstrip("/\\")
-    got = named_home.rstrip("/\\")
-    if os.name == "nt":
-        return got.lower() == want.lower()
-    return got == want
+_SHARED = _load_shared()
+_hermes_home = _SHARED.hermes_home
+_legacy_home = _SHARED.legacy_home
+_home_matches = _SHARED.home_matches
+_marker_candidates = _SHARED.marker_candidates
+_marker_snapshot = _SHARED.marker_snapshot
 
 
 def _marker_authorizes(legacy_home: Path, home: Path, snapshot=None) -> bool:
@@ -119,32 +47,21 @@ def _marker_authorizes(legacy_home: Path, home: Path, snapshot=None) -> bool:
 
 
 def _open_authorized_source(legacy_home: Path, home: Path, snapshot=None):
-    """Open the legacy ledger bound to its authorized identity."""
-    if os.name != "nt":
+    """Open the legacy ledger bound to its authorized identity.
+
+    Returns (handle, legacy_path, (dev, ino)) or None when the marker does
+    not authorize this transaction. The identity is checked against the
+    opened handle, never a second path lookup.
+    """
+    fh, legacy, identity, _status = _SHARED.open_authorized_ledger(
+        legacy_home, home, snapshot)
+    if fh is None:
         return None
-    if snapshot is None:
-        snapshot = _marker_snapshot(legacy_home)
-    if snapshot is None or not _home_matches(snapshot[0], home):
-        return None
-    bound_identity = snapshot[1]
-    legacy = legacy_home / "plugin-data" / "sessemetry" / "tool_calls.jsonl"
-    try:
-        fh = legacy.open("rb")
-    except OSError:
-        return None
-    try:
-        st = os.fstat(fh.fileno())
-        if bound_identity != f"{st.st_dev}:{st.st_ino}":
-            fh.close()
-            return None
-    except OSError:
-        fh.close()
-        return None
-    return fh, legacy, (st.st_dev, st.st_ino)
+    return fh, legacy, identity
 
 
 def _read_handle_records(fh) -> list[str]:
-    """Records read from an OPEN handle, split on LF bytes with only CRLF"""
+    """Records read from an OPEN handle, split on LF bytes with only CRLF stripped."""
     fh.seek(0)
     raw = fh.read()
     rows = []
@@ -184,16 +101,10 @@ def _retire_marker(legacy_home: Path, snapshot=None) -> None:
         pass
 
 
-def _same_file(a: Path, b: Path) -> bool:
-    try:
-        sa, sb = a.stat(), b.stat()
-    except OSError:
-        return False
-    return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
-
-
 def _append_rows_lf_safe(destination: Path, rows) -> bool:
-    """Append rows to `destination` LF-safely. Returns True only when the"""
+    """Append rows to `destination` LF-safely. Returns True when the rows were written
+    (including the empty-rows no-op); False on any OSError or an unreadable
+    non-empty ledger."""
     if not rows:
         return True
     try:
@@ -206,6 +117,7 @@ def _append_rows_lf_safe(destination: Path, rows) -> bool:
             needs_sep = False  # absent ledger: the append open creates it
         except (OSError, ValueError):
             # Empty file (seek before start) is fine without a separator;
+            # other stat failures are refused rather than guessed.
             try:
                 if destination.stat().st_size == 0:
                     needs_sep = False
@@ -221,8 +133,11 @@ def _append_rows_lf_safe(destination: Path, rows) -> bool:
     except OSError:
         return False
     return True
+
+
 def _same_path(a: Path, b: Path) -> bool:
-    """Path equivalence for lock/ledger comparison: resolved equality, and"""
+    """Path equivalence for lock/ledger comparison: resolved equality, or
+    case-insensitive string equality on Windows."""
     try:
         if a.resolve(strict=False) == b.resolve(strict=False):
             return True
@@ -234,7 +149,8 @@ def _same_path(a: Path, b: Path) -> bool:
 
 
 def _durable_move(src: Path, dst: Path, replace_existing: bool) -> bool:
-    """Durable name commit via MoveFileExW(MOVEFILE_WRITE_THROUGH) — the"""
+    """Durable name commit via MoveFileExW(MOVEFILE_WRITE_THROUGH); on POSIX,
+    replace or hard-link plus directory fsync."""
     if os.name != "nt":
         try:
             if replace_existing:
@@ -266,7 +182,7 @@ def _durable_move(src: Path, dst: Path, replace_existing: bool) -> bool:
 
 
 def _fsync_file(fh) -> bool:
-    """Durable sync or failure. Publication/merge/commit paths REQUIRE"""
+    """Durable sync or failure. Publication/merge/commit paths REQUIRE a True return."""
     try:
         fh.flush()
         os.fsync(fh.fileno())
@@ -323,7 +239,8 @@ def _valid_provenance(data) -> bool:
 
 
 def _provenance_state(destination: Path):
-    """'absent' | 'unreadable' | parsed sidecar dict. Confirmed absence"""
+    """'absent' | 'unreadable' | parsed sidecar dict. Confirmed absence is
+    reported as 'absent'; anything unparseable or invalid is 'unreadable'."""
     path = _provenance_path(destination)
     try:
         raw = path.read_text(encoding="utf-8")
@@ -594,7 +511,7 @@ def _current_marker_name():
 
 def _store_provenance(destination: Path, source_identity, baseline_counts,
                       covered_counts, marker_name=None) -> bool:
-    """Persist provenance (atomically: tmp + fsync + write-through move)"""
+    """Persist provenance atomically: temp file, fsync, then write-through move."""
     payload = json.dumps({
         "source": f"{source_identity[0]}:{source_identity[1]}",
         "baseline": {row: c for row, c in baseline_counts.items() if c > 0},
@@ -624,7 +541,8 @@ def _store_provenance(destination: Path, source_identity, baseline_counts,
 
 
 def _drop_provenance(destination: Path) -> bool:
-    """Remove the provenance sidecar. Returns True only when the sidecar is"""
+    """Remove the provenance sidecar. Returns True when the sidecar is gone
+    (including already absent); False on refusal."""
     try:
         _provenance_path(destination).unlink()
         return True
@@ -635,12 +553,15 @@ def _drop_provenance(destination: Path) -> bool:
 
 
 def _stable_trash(legacy_path: Path) -> Path:
-    """The ONE discoverable retirement name. A crash after rename-aside"""
+    """The ONE discoverable retirement name. A crash after rename-aside leaves
+    the source under this stable name for recovery."""
     return legacy_path.with_name("." + legacy_path.name + ".retire")
 
 
 def _retire_source_name(fh, legacy_path: Path, identity) -> bool:
-    """Retire the legacy NAME bound to the authorized identity. The"""
+    """Retire the legacy NAME bound to the authorized identity. The opened
+    handle is closed first; the renamed file is identity-checked and restored
+    if it does not match."""
     try:
         fh.close()
     except OSError:
@@ -670,7 +591,8 @@ def _retire_source_name(fh, legacy_path: Path, identity) -> bool:
 
 def _preclean_retirement(legacy_home, legacy_path: Path, identity,
                          destination, marker_snapshot) -> str:
-    """Finish or undo an interrupted retirement (caller holds BOTH"""
+    """Finish or undo an interrupted retirement (caller holds BOTH locks).
+    Returns 'proceed', 'retry', or 'done'."""
     trash = _stable_trash(legacy_path)
     if not trash.exists():
         return "proceed"
@@ -688,7 +610,7 @@ def _preclean_retirement(legacy_home, legacy_path: Path, identity,
     prov = _load_provenance(destination, identity)
     if prov is None:
         return "retry"  # cannot prove the generation committed
-    # Bind to the EXACT authorization generation that committed the
+    # Bind to the EXACT authorization generation that committed the merge.
     if prov.get("marker") and marker_snapshot[3].name != prov.get("marker"):
         return "retry"
     committed, _tail = _gen_committed(
@@ -724,7 +646,8 @@ def _gen_header_line(identity, covered_counts, tail_counts, marker_name=None) ->
 
 
 def _header_identity(header):
-    """(dev, ino) parsed from a generation header's source identity, or"""
+    """(dev, ino) parsed from a generation header's source identity, or None
+    when malformed."""
     try:
         src = header.get("sessemetry_src") if isinstance(header, dict) else None
         dev, ino = str(src).split(":", 1)
@@ -734,7 +657,8 @@ def _header_identity(header):
 
 
 def _split_gen_header(rows):
-    """(header_dict|None, data_rows): a generation header is a leading"""
+    """(header_dict|None, data_rows): a generation header is a leading JSON row
+    carrying sessemetry_gen."""
     if rows:
         try:
             first = json.loads(rows[0])
@@ -746,7 +670,8 @@ def _split_gen_header(rows):
 
 
 def _gen_committed(destination: Path, identity, covered_counts):
-    """(committed, included_tail_counts): the destination's own header"""
+    """(committed, included_tail_counts): the destination's own header proves
+    the generation committed and reports the tail it included."""
     try:
         rows = _read_records(destination)
     except OSError:
@@ -765,7 +690,8 @@ def _gen_committed(destination: Path, identity, covered_counts):
                   if isinstance(c, int) and c > 0}
 
 def _row_ts(line: str):
-    """Numeric ts of a ledger row for chronological ordering; rows whose"""
+    """Numeric ts of a ledger row for chronological ordering; rows whose ts is
+    absent or invalid sort first."""
     try:
         row = json.loads(line)
         ts = row.get("ts") if isinstance(row, dict) else None
@@ -777,7 +703,7 @@ def _row_ts(line: str):
 
 
 def _rewrite_merged(destination: Path, merged_rows, header_line=None) -> bool:
-    """Atomically rewrite `destination` to [header?]+rows in chronological"""
+    """Atomically rewrite `destination` to [header?]+rows in chronological order."""
     merged = sorted(merged_rows, key=_row_ts)  # stable within equal ts
     lines = ([header_line] if header_line else []) + merged
     tmp = destination.with_name(f".{destination.name}.{os.getpid()}.{time.time_ns()}.tmp")
@@ -796,7 +722,8 @@ def _rewrite_merged(destination: Path, merged_rows, header_line=None) -> bool:
     except OSError:
         return False
     finally:
-        # After-close cleanup: Windows cannot unlink an open tmp; the
+        # After-close cleanup: Windows cannot unlink an open tmp; the handle is
+        # closed before this block.
         if not committed:
             try:
                 if tmp.exists():
@@ -807,7 +734,8 @@ def _rewrite_merged(destination: Path, merged_rows, header_line=None) -> bool:
 
 def _merged_target(baseline_counts, covered_counts, included_tail,
                    source_rows, current_rows, committed):
-    """Deterministic merge target for one transaction, recomputed"""
+    """Deterministic merge target for one transaction, recomputed from
+    persisted counts so retries agree."""
     baseline = Counter({r: c for r, c in baseline_counts.items() if c > 0})
     covered = Counter({r: c for r, c in covered_counts.items() if c > 0})
     included_tail = Counter({r: c for r, c in (included_tail or {}).items()
@@ -841,13 +769,15 @@ def _merged_target(baseline_counts, covered_counts, included_tail,
     return target, dict(new_tail)
 
 def _migrate_legacy_ledger(home: Path, data: Path, ledger: Path) -> None:
-    """Authorized one-time upgrade migration, called with the DESTINATION"""
+    """Authorized one-time upgrade migration, called with the DESTINATION
+    ledger lock already held."""
     if os.name != "nt":
         return  # unsupported platform: never touch the legacy tree
     legacy_home = _legacy_home()
     legacy = legacy_home / "plugin-data" / "sessemetry" / "tool_calls.jsonl"
     legacy_lock_path = legacy_home / "plugin-data" / "sessemetry" / ".ledger.lock"
     # Same ledger or same lockfile: nothing to migrate, and acquiring the
+    # same lock twice would deadlock.
     if _same_path(legacy, ledger) or _same_path(legacy_lock_path, data / ".ledger.lock"):
         return
     # Unmarked fast path: with NO marker generation present there is no
@@ -860,11 +790,12 @@ def _migrate_legacy_ledger(home: Path, data: Path, ledger: Path) -> None:
     with _OsLock(legacy_lock_path, LOCK_TIMEOUT_S) as legacy_owned:
         if not legacy_owned:
             return  # legacy side busy: retry on a later append
-        # ONE marker snapshot governs home authorization, source identity,
+        # ONE marker snapshot governs home authorization, source identity, and
+        # generation for this transaction.
         snapshot = _marker_snapshot(legacy_home)
         if snapshot is None:
             return
-        # Finish/undo an interrupted retirement BEFORE opening anew,
+        # Finish/undo an interrupted retirement BEFORE opening anew.
         _trash = _stable_trash(legacy_home / "plugin-data" / "sessemetry" / "tool_calls.jsonl")
         if _trash.exists():
             _sid = None
@@ -1008,7 +939,8 @@ def _migrate_legacy_ledger(home: Path, data: Path, ledger: Path) -> None:
 
 
 def _merge_tail_and_retire(fh, legacy_path, identity, destination, marker_snapshot) -> bool:
-    """Re-read the bound source handle; compute the v3 target from the"""
+    """Re-read the bound source handle; compute the v3 target from the
+    persisted provenance and retire the source when verified."""
     legacy_home = _legacy_home()
     try:
         tail = _read_handle_records(fh)
@@ -1064,7 +996,8 @@ def _merge_tail_and_retire(fh, legacy_path, identity, destination, marker_snapsh
 
 def _merge_source_into_destination(fh, legacy_path, identity, destination,
                                    rows_snapshot, marker_snapshot) -> None:
-    """Generation-bound merge of the bound source handle into an existing"""
+    """Generation-bound merge of the bound source handle into an existing
+    destination ledger."""
     try:
         _hdr, prior = _split_gen_header(_read_records(destination))
         if _load_provenance(destination, identity) is None:
@@ -1253,7 +1186,8 @@ def _trim(ledger) -> bool:
 
 
 def _reconcile_recovery(ledger: Path, backup: Path) -> bool:
-    """Union-merge the stable recovery copy into the live ledger and"""
+    """Union-merge the stable recovery copy into the live ledger and consume
+    the copy."""
     try:
         current_all = _read_records(ledger)
         header, current = _split_gen_header(current_all)
@@ -1286,7 +1220,8 @@ def _reconcile_recovery(ledger: Path, backup: Path) -> bool:
 
 
 def _commit_trim(ledger: Path, backup: Path, header, kept) -> bool:
-    """Durable trim commit with recoverable-copy protocol: hardlink the"""
+    """Durable trim commit with recoverable-copy protocol: hardlink the live
+    ledger aside, then replace it with the trimmed copy."""
     lines = ([json.dumps(header, separators=(",", ":"), sort_keys=True)]
              if header is not None else []) + kept
     tmp = ledger.with_name(f".{ledger.name}.{os.getpid()}.{time.time_ns()}.tmp")
@@ -1308,7 +1243,8 @@ def _commit_trim(ledger: Path, backup: Path, header, kept) -> bool:
             os.link(ledger, backup)
             have_backup = True
         except FileExistsError:
-            # Recovery name still occupied: reconciliation did not
+            # Recovery name still occupied: reconciliation did not finish, so
+            # retry later.
             return False
         except OSError:
             # Hard links unsupported on this filesystem: fall back to a

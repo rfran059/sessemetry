@@ -570,6 +570,53 @@ class HermesHomeResolutionTest(_HomeMixin):
             else:
                 sys.modules["hermes_constants"] = saved
 
+    def test_recorder_and_dashboard_agree_on_shared_trust_helpers(self):
+        """Both halves resolve home and read the newest marker identically."""
+        api = _load("sessemetry_api_shared", ROOT / "dashboard/plugin_api.py")
+        self.assertEqual(self.rec._hermes_home(), api._hermes_home())
+        self.assertEqual(self.rec._legacy_home(), api._legacy_home())
+        legacy = Path(tempfile.mkdtemp(prefix="sessemetry-legacy-"))
+        base = legacy / "plugin-data" / "sessemetry"
+        base.mkdir(parents=True, exist_ok=True)
+        (base / ".upgrade-authorized.000002").write_text(
+            f"{self.tmp}\n1:2\n", encoding="utf-8")
+        snap = self.rec._marker_snapshot(legacy)
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap[2], api._marker_snapshot_text(legacy))
+        if os.name == "nt":
+            # Live authorization paths agree on a matching and a mismatched
+            # file identity: both accept the authorized legacy ledger and
+            # both deny a marker bound to another inode.
+            legacy_root, localappdata, legacy_file, saved_env = self._migration_sandbox()
+            try:
+                legacy_file.write_text(
+                    '{"ts":1,"tool":"legacy","status":"ok","ms":1,"session":"s1"}\n',
+                    encoding="utf-8")
+                home = localappdata / "hermes"
+                self._authorize(legacy_root, legacy_file, home)
+                snap = self.rec._marker_snapshot(legacy_root)
+                self.assertTrue(self.rec._marker_authorizes(legacy_root, home, snap))
+                opened = self.rec._open_authorized_source(legacy_root, home, snap)
+                self.assertIsNotNone(opened, "recorder accepts a matching identity")
+                opened[0].close()
+                dest = home / "plugin-data/sessemetry/tool_calls.jsonl"
+                fh, path, granted = api._try_authorized_legacy(legacy_root, home, dest)
+                self.assertIsNotNone(fh, "dashboard accepts a matching identity")
+                self.assertTrue(granted)
+                self.assertEqual(path, legacy_file)
+                fh.close()
+                st = legacy_file.stat()
+                (legacy_root / "plugin-data/sessemetry/.upgrade-authorized").write_text(
+                    f"{home}\n{st.st_dev}:{st.st_ino + 1}\n", encoding="utf-8")
+                snap = self.rec._marker_snapshot(legacy_root)
+                self.assertFalse(self.rec._marker_authorizes(legacy_root, home, snap))
+                self.assertIsNone(self.rec._open_authorized_source(legacy_root, home, snap))
+                fh, _path, granted = api._try_authorized_legacy(legacy_root, home, dest)
+                self.assertIsNone(fh, "dashboard denies a mismatched identity")
+                self.assertFalse(granted)
+            finally:
+                self._restore_env(saved_env)
+
     def test_operations_follow_profile_switch_without_reload(self):
         # The module stays loaded; only the authoritative resolver changes
         other = tempfile.mkdtemp(prefix="sessemetry-other-")

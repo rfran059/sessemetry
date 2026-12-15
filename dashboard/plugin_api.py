@@ -11,97 +11,38 @@ from fastapi import APIRouter, HTTPException, Query
 
 router = APIRouter()
 
-def _hermes_home():
-    """The Hermes home this process serves — mirrors the recorder's"""
-    try:
-        from hermes_constants import get_hermes_home
-    except ModuleNotFoundError as exc:
-        if exc.name != "hermes_constants":
-            raise
-        get_hermes_home = None
-    if get_hermes_home is not None:
-        return get_hermes_home()
-    env = os.environ.get("HERMES_HOME", "").strip()
-    if env:
-        return Path(os.path.expanduser(os.path.expandvars(env)))
-    suffix = os.environ.get("HERMES_DATA_DIR_SUFFIX", "")
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA", "").strip() \
-            or str(Path.home() / "AppData" / "Local")
-        return Path(base) / ("hermes" + suffix)
-    return Path.home() / (".hermes" + suffix)
+
+def _load_shared():
+    """Load the shared trust helpers regardless of how this module was imported."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "sessemetry_shared", Path(__file__).resolve().parents[1] / "_shared.py")
+    if spec is None or spec.loader is None:
+        raise ImportError
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def _legacy_home():
-    """The legacy-home root — mirrors __init__.py (test-only"""
-    override = os.environ.get("SESSEMETRY_LEGACY_HOME", "").strip()
-    if override:
-        return Path(os.path.expanduser(os.path.expandvars(override)))
-    return Path.home() / ".hermes"
-
-
-def _marker_snapshot_text(legacy_home: Path):
-    """Newest marker generation's text (generations: `.upgrade-authorized`"""
-    base = legacy_home / "plugin-data" / "sessemetry"
-    try:
-        names = sorted(p.name for p in base.glob(".upgrade-authorized*")
-                       if p.is_file())
-    except OSError:
-        return None
-    gens = []
-    for name in names:
-        if name == ".upgrade-authorized":
-            gens.append((0, base / name))
-        elif name.startswith(".upgrade-authorized."):
-            suffix = name[len(".upgrade-authorized."):]
-            # Canonical grammar (mirrors __init__.py): exactly six ASCII
-            if len(suffix) == 6 and all("0" <= ch <= "9" for ch in suffix):
-                gens.append((int(suffix), base / name))
-    counts = {}
-    for gen, _path in gens:
-        counts[gen] = counts.get(gen, 0) + 1
-    if any(c > 1 for c in counts.values()):
-        return None  # ambiguous generations: fail closed
-    if not gens:
-        return None
-    gens.sort(key=lambda g: g[0])
-    try:
-        named = gens[-1][1].read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    return named or None
-
-
-def _marker_authorizes(legacy_home: Path, home: Path) -> bool:
-    """Trusted upgrade authorization, bound to one migration transaction —"""
-    named = _marker_snapshot_text(legacy_home)
-    if not named:
-        return False
-    parts = named.splitlines()
-    want = str(home).rstrip("/\\")
-    named_home = parts[0].strip().rstrip("/\\")
-    if os.name == "nt":
-        if named_home.lower() != want.lower():
-            return False
-    elif named_home != want:
-        return False
-    legacy = legacy_home / "plugin-data" / "sessemetry" / "tool_calls.jsonl"
-    if len(parts) < 2:
-        return False
-    try:
-        st = legacy.stat()
-    except OSError:
-        return False
-    return parts[1].strip() == f"{st.st_dev}:{st.st_ino}"
+_SHARED = _load_shared()
+_hermes_home = _SHARED.hermes_home
+_legacy_home = _SHARED.legacy_home
+_marker_snapshot_text = _SHARED.marker_snapshot_text
 
 
 def _open_authorized_ledger(home: Path):
-    """Open the CURRENT profile's ledger as one identity-checked snapshot."""
+    """Open the CURRENT profile's ledger as one identity-checked snapshot.
+
+    Returns (handle, path) with an open binary handle, or (None, destination)
+    when the ledger is genuinely absent. A legacy ledger under an authorized
+    marker is read only while the destination is absent; after a cutover race
+    the destination is retried once before giving up.
+    """
     destination = home / "plugin-data" / "sessemetry" / "tool_calls.jsonl"
     try:
         return destination.open("rb"), destination
     except FileNotFoundError:
-        pass  # genuinely absent NOW: legacy fallback below is legitimate
+        pass  # genuinely absent NOW: the legacy fallback below is legitimate
     except OSError as exc:
         raise HTTPException(status_code=500, detail="tool ledger unavailable") from exc
     if os.name != "nt":
@@ -111,12 +52,16 @@ def _open_authorized_ledger(home: Path):
     if _fh is not None:
         return _fh, _path
 
-    # Cutover race: a migration may have published the destination AND
+    # Cutover race: a migration may have published the destination after the
+    # first open attempt and before the legacy lookup ran. Retry the
+    # destination once; only a still-absent destination under an io-error
+    # authorization is reported as unavailable.
     try:
         return destination.open("rb"), destination
     except FileNotFoundError:
         if _ok == "io-error":
-            # Marker authorized us, legacy inspection failed on I/O, and
+            # The marker authorized us, legacy inspection failed on I/O, and
+            # the destination is still missing: report unavailable, not zero.
             raise HTTPException(status_code=500, detail="tool ledger unavailable")
         return None, destination
     except OSError as exc:
@@ -124,36 +69,18 @@ def _open_authorized_ledger(home: Path):
 
 
 def _try_authorized_ledger_legacy(legacy_home, home, destination):
-    """(handle, path, status) for the legacy ledger under the newest"""
-    named = _marker_snapshot_text(legacy_home)
-    if not named:
-        return None, destination, False
-    parts = named.splitlines()
-    want = str(home).rstrip("/\\")
-    named_home = parts[0].strip().rstrip("/\\") if parts else ""
-    if os.name == "nt":
-        if named_home.lower() != want.lower():
-            return None, destination, False
-    elif named_home != want:
-        return None, destination, False
-    if len(parts) < 2:
-        return None, destination, False
-    legacy = legacy_home / "plugin-data" / "sessemetry" / "tool_calls.jsonl"
-    try:
-        fh = legacy.open("rb")
-    except FileNotFoundError:
-        return None, destination, False  # genuinely absent: denial
-    except OSError:
-        return None, destination, "io-error"
-    try:
-        st = os.fstat(fh.fileno())
-        if parts[1].strip() != f"{st.st_dev}:{st.st_ino}":
-            fh.close()
-            return None, destination, False
-    except OSError:
-        fh.close()
-        return None, destination, "io-error"
-    return fh, legacy, True
+    """Try the legacy ledger under the newest authorized marker.
+
+    Returns (handle, legacy_path, True) on success,
+    (None, destination, False) when denied or absent, and
+    (None, destination, "io-error") when the marker authorized the transaction
+    but opening or stating the ledger raised OSError.
+    """
+    fh, legacy, _identity, status = _SHARED.open_authorized_ledger(
+        legacy_home, home)
+    if fh is not None:
+        return fh, legacy, True
+    return None, destination, status
 
 
 def _try_authorized_legacy(legacy_home, home, destination):  # alias, mirror name
@@ -170,21 +97,15 @@ def _retry_open_destination(destination: Path):
         raise HTTPException(status_code=500, detail="tool ledger unavailable") from exc
 
 
-def _ledger_path():
-    """Path form of _open_authorized_ledger's selection (kept for callers"""
-    home = _hermes_home()
-    fh, path = _open_authorized_ledger(home)
-    if fh is not None:
-        fh.close()
-    return path
-
-# Mirrors the recorder's ingestion contract exactly (MAX_SESSION_CHARS,
+# Mirrors the recorder's ingestion contract exactly:
+# MAX_SESSION_CHARS, VALID_STATUS, and MAX_DURATION_MS agree with __init__.py.
 MAX_SESSION_CHARS = 512
 VALID_STATUS = frozenset({"ok", "error", "blocked", "cancelled", "timeout", "other"})
 MAX_DURATION_MS = 86_400_000
 
 
 def safe_duration(value: Any) -> int:
+    """Bounded millisecond count; never raises, never discards the outcome."""
     try:
         ms = int(value or 0)
     except (TypeError, ValueError, OverflowError):
@@ -195,6 +116,7 @@ def safe_duration(value: Any) -> int:
 
 
 def _normalise_session(session: str) -> str:
+    """Strip a session id and reject blank or overlong values."""
     cleaned = (session or "").strip()
     if not cleaned:
         raise HTTPException(status_code=400, detail="session must not be blank")
@@ -205,6 +127,7 @@ def _normalise_session(session: str) -> str:
 
 @router.get("/summary")
 def summary(session: str = Query(..., min_length=1)) -> dict[str, Any]:
+    """Aggregate one focused session's tool outcomes from the ledger."""
     wanted = _normalise_session(session)
     home = _hermes_home()
 
@@ -217,12 +140,14 @@ def summary(session: str = Query(..., min_length=1)) -> dict[str, Any]:
     ms_total = 0
     fh, _path = _open_authorized_ledger(home)
     if fh is None:
-        # Coherent empty snapshot: _open_authorized_ledger's LAST action
+        # Coherent empty snapshot: the open above reported confirmed absence,
+        # so one freshness retry decides whether the ledger exists now.
         destination = home / "plugin-data" / "sessemetry" / "tool_calls.jsonl"
         fh = _retry_open_destination(destination)
     if fh is not None:
         try:
-            # Aggregate from the ONE identity-checked handle: rows are
+            # Aggregate from the ONE identity-checked handle: rows are read
+            # once, then the handle is closed before parsing.
             raw = fh.read()
         except OSError as exc:
             raise HTTPException(status_code=500, detail="tool ledger unavailable") from exc

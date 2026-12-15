@@ -100,6 +100,7 @@ The ledger is trimmed on either independent limit — 20,000 rows or ~4 MB — k
 ```
 plugin.yaml          agent plugin manifest (post_tool_call hook)
 __init__.py          ledger recorder
+_shared.py           shared home/marker trust helpers
 dashboard/
   manifest.json      backend manifest
   plugin_api.py      GET /summary?session=<id>

@@ -40,6 +40,7 @@ def _yaml_number(value):
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_FILES = [
     ROOT / "__init__.py",
+    ROOT / "_shared.py",
     ROOT / "dashboard" / "plugin_api.py",
     ROOT / "desktop" / "plugin.js",
     ROOT / "plugin.yaml",
@@ -53,7 +54,7 @@ ALLOWED_STRING_LITERALS = {
     # Hermes-home resolution (mirrors hermes_constants.get_hermes_home):
     # env names, the Windows platform default, and its data-dir suffix.
     "HERMES_HOME", "HERMES_DATA_DIR_SUFFIX", "LOCALAPPDATA", "nt", "hermes_constants",
-    "SESSEMETRY_LEGACY_HOME", ".upgrade-authorized", ".upgrade-authorized*", ".upgrade-authorized.", ".publish.", ".tmp", ".upgrade-provenance.json", ".retire.", "source", "baseline", "publication sync failed", "state", "prepared", "published", ".pretrim.", ".pretrim-recovery", ".retire", "covered", "ascii", "sessemetry_gen", "sessemetry_src", "sessemetry_covered", "sessemetry_tail", "marker",
+    "SESSEMETRY_LEGACY_HOME", "_shared.py", "sessemetry_shared", ".upgrade-authorized", ".upgrade-authorized*", ".upgrade-authorized.", ".publish.", ".tmp", ".upgrade-provenance.json", ".retire.", "source", "baseline", "publication sync failed", "state", "prepared", "published", ".pretrim.", ".pretrim-recovery", ".retire", "covered", "ascii", "sessemetry_gen", "sessemetry_src", "sessemetry_covered", "sessemetry_tail", "marker",
     "sessemetry_marker", "wb", "xb", "carried", "recovery copy sync failed", "recovery copy verification failed", "proceed", "retry", "done", "io-error", "absent", "unreadable", "0", "9", "/\\",
     "AppData/Local", "AppData", "Local", "hermes", ".hermes",
     "utf-8", "r", "a", "a+b", "rb", "\n", "\r", ",", ":", "", " ", "s", "x",
