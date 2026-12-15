@@ -1,0 +1,30 @@
+{
+  "revision": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+  "version": "Hermes Agent v1.0.3 (2026.9.24)",
+  "recorded": "2026-12-14",
+  "producer": "agent/model_metadata.py _normalize_token_rates + hermes_cli/models_pricing.py _format_price_per_mtok (executed against the pinned core)",
+  "evidence_scope": "Exactly the three recorded cases above: explicit per-million, explicit per-1K (equivalent $0.003/$0.015 inputs), and unitless spellings of one $3/$15 quote all normalize and emit $3.00/$15.00. No claim is made here about live catalog inventory, row counts, or upstream test outcomes; those are not recorded in this artifact and are not asserted anywhere.",
+  "cases": [
+    {
+      "spelling": "explicit per-million",
+      "input": {"prompt": "3.0", "completion": "15.0"},
+      "unit": "per_1m_tokens",
+      "normalized": {"prompt": "3e-06", "completion": "1.5e-05"},
+      "emitted": {"prompt": "$3.00", "completion": "$15.00"}
+    },
+    {
+      "spelling": "explicit per-1K",
+      "input": {"prompt": "0.003", "completion": "0.015"},
+      "unit": "per_1k_tokens",
+      "normalized": {"prompt": "3e-06", "completion": "1.4999999999999999e-05"},
+      "emitted": {"prompt": "$3.00", "completion": "$15.00"}
+    },
+    {
+      "spelling": "unitless",
+      "input": {"prompt": "3.0", "completion": "15.0"},
+      "unit": null,
+      "normalized": {"prompt": "3e-06", "completion": "1.5e-05"},
+      "emitted": {"prompt": "$3.00", "completion": "$15.00"}
+    }
+  ]
+}
