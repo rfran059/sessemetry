@@ -5,9 +5,9 @@
  *  - MCP: the chip label is compared against the installed mcp-status-bar for
  *    connected / lazy / disabled / failed / empty fixtures. The one intentional
  *    difference (an unknown tool count renders "?t" instead of 0) is asserted too.
- *  - CTX: NOT compared. Sessemetry prices from live gateway rates only, so the
- *    old plugin's bundled snapshot and its fixed provenance wording are gone by
- *    design; CTX behaviour is covered by tests/plugin.test.cjs.
+ *  - CTX: NOT compared. The old plugin's CTX chip carried pricing and bundled
+ *    rate surfaces that Sessemetry does not have; CTX behaviour is covered by
+ *    tests/plugin.test.cjs.
  *
  *
  * Exit status:
@@ -52,8 +52,7 @@ function loadPlugin(file, queries = {}) {
   vm.createContext(ctx)
   vm.runInContext(src + `
     this.chipView = typeof chipView !== 'undefined' ? chipView : null;
-    this.McpChip = typeof McpChip !== 'undefined' ? McpChip : null;
-    this.hasRateTable = typeof POSTED_RATE_SNAPSHOT !== 'undefined';`, ctx)
+    this.McpChip = typeof McpChip !== 'undefined' ? McpChip : null;`, ctx)
   return ctx
 }
 
@@ -80,9 +79,21 @@ function baselineVersion(file) {
 
 console.log(`candidate: ${CANDIDATE}`)
 const NEW = loadPlugin(CANDIDATE)
-eq('candidate bundles no rate table', NEW.hasRateTable, false)
 
 if (SKIP) {
+  const src = fs.readFileSync(CANDIDATE, 'utf8')
+  const checks = [
+    ['CTX label keeps the | divider before the percentage', src.includes('` | ${pct}%`')],
+    ['hover panel restores live tok/s from fractional throughput',
+      src.includes("avg_tps: pickRate(inner && inner.avg_tps, body.tokens_per_s)")],
+    ['cost/pricing surface is absent',
+      !/resolveLiveRates|estimateCost|costView|fmtCost|toolbarCost|model\.options|live-prices|cost_status|cost_usd|paid_equivalent/.test(src)],
+    ['candidate loads chipView and McpChip', typeof NEW.chipView === 'function' && typeof NEW.McpChip === 'function'],
+  ]
+  for (const [label, ok] of checks) {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}`)
+    if (!ok) fails++
+  }
   console.log('\n--skip-baselines supplied: self-checks only, no baseline comparison')
   console.log(fails === 0 ? 'PARITY: SELF-CHECKS PASS' : `PARITY: ${fails} FAILURES`)
   process.exit(fails ? 1 : 0)

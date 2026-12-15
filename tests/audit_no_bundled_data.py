@@ -48,85 +48,75 @@ RUNTIME_FILES = [
 ]
 
 ALLOWED_STRING_LITERALS = {
-    "ok", "error", "blocked", "cancelled", "timeout", "other", "unknown",
-    "session_id", "tool_name", "duration_ms", "status", "tool", "ms", "session", "ts",
-    "post_tool_call", "plugin-data", "sessemetry", "tool_calls.jsonl", ".ledger.lock",
-    # Hermes-home resolution (mirrors hermes_constants.get_hermes_home):
-    # env names, the Windows platform default, and its data-dir suffix.
-    "HERMES_HOME", "HERMES_DATA_DIR_SUFFIX", "LOCALAPPDATA", "nt", "hermes_constants",
-    "SESSEMETRY_LEGACY_HOME", "_shared.py", "sessemetry_shared", ".upgrade-authorized", ".upgrade-authorized*", ".upgrade-authorized.", ".publish.", ".tmp", ".upgrade-provenance.json", ".retire.", "source", "baseline", "publication sync failed", "state", "prepared", "published", ".pretrim.", ".pretrim-recovery", ".retire", "covered", "ascii", "sessemetry_gen", "sessemetry_src", "sessemetry_covered", "sessemetry_tail", "marker",
-    "sessemetry_marker", "wb", "xb", "carried", "recovery copy sync failed", "recovery copy verification failed", "proceed", "retry", "done", "io-error", "absent", "unreadable", "0", "9", "/\\",
-    "AppData/Local", "AppData", "Local", "hermes", ".hermes",
-    "utf-8", "r", "a", "a+b", "rb", "\n", "\r", ",", ":", "", " ", "s", "x",
-    "/summary", "session must not be blank", "session id too long",
-    "tool ledger unavailable", "failed", "avg_ms", "by_status", "success_pct",
-    "total", "top_tools",
-    "@hermes/plugin-sdk", "react/jsx-runtime", "statusBar.right",
-    "sessemetry-tools", "sessemetry-mcp", "sessemetry-ctx",
-    "mcp-servers", "usage", "live-prices", "summary",
-    "mcp.servers.status", "session.stats", "session.usage", "model.options",
-    "focusedSessionId", "focusedUsage", "explicit_only",
-    "/summary?session=", "malformed mcp.servers.status reply",
-    "malformed server entry in mcp.servers.status",
-    "malformed tool count in mcp.servers.status",
-    "malformed server status in mcp.servers.status",
-    "malformed session usage reply", "session usage reply is for another session",
-    "unknown method", "malformed model.options reply",
-    "malformed /summary reply", "/summary replied for another session",
-    "inconsistent /summary counts", "malformed /summary duration",
-    "missing /summary status breakdown", "malformed /summary status breakdown",
-    "malformed /summary tool row", "inconsistent /summary tool rows",
-    "connected", "lazy", "connecting", "disabled", "configured", "active", "idle", "off",
-    "?", "model", "provider", "input", "input_tokens", "output", "output_tokens",
-    "prompt", "prompt_tokens", "cache_read", "cache_read_tokens", "cache_write",
-    "cache_write_tokens", "cache_hit_pct", "cache_hit_percent", "context_used",
-    "context_tokens", "context_max", "context_length", "context_percent",
-    "total_tokens", "avg_tps", "tokens_per_s", "compressions", "compression_count",
-    "reasoning", "reasoning_tokens", "cost_status", "cost_usd",
-    "session_cost_status", "session_estimated_cost_usd", "slug", "pricing",
-    "providers", "free", "paid_equivalent", "cache", "write", "actual",
-    "unit", "units", "pricing_unit",
-    "per_1m_tokens", "per1mtokens", "per_million_tokens", "per_million",
-    "per_1m", "per1m", "per_million_token", "per_1m_token",
-    "per million tokens", "per million token", "per 1m tokens",
-    "published", "paid-equivalent", "missing", "ambiguous", "unverified", "none", "any",
-    "TOOLS", "MCP", "CTX", "TOOLS —", "TOOLS !", "MCP !", "MCP —", "CTX —", "CTX !",
-    "cost", "context", "session tokens", "reasoning", "cache hit", "cache read",
-    "speed", "calls", "success rate", "errors", "avg duration", "Summary",
-    "Top failed tools", "Tool health",
-    "Tool ledger unavailable", "Tool ledger unavailable — the Sessemetry backend did not answer",
-    "Tool ledger unavailable — the Sessemetry backend did not answer.",
-    "No tool calls recorded yet", "Tool call success rate this session (local ledger)",
-    "MCP servers", "MCP server health (gateway-wide, cached state)", "MCP unreachable",
-    "MCP status unavailable — the gateway did not answer mcp.servers.status",
-    "No MCP servers configured", "Server status is unavailable right now.",
-    "Session usage", "Session usage unavailable — the gateway did not answer session.stats",
-    "No session usage available", "Focused-session context and cost",
-    "context —", "tok", "tokens", "tok/s", "—", "— (Unknown)", "?t",
-    "%", "s", "ms", "k", "/", "|", " | ", "●", "◐", "◌", "○", "!",
-    "~", "$", "warning", "info", "button", "span", "div", "table", "caption",
-    "tr", "th", "td", "type", "left", "right", "nowrap", "tabular-nums", "anywhere",
-    "flex items-baseline justify-between", "truncate text-muted-foreground",
-    "shrink-0 text-right font-semibold tabular-nums text-foreground",
-    "flex flex-col gap-0 leading-tight",
-    "inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem] transition-colors",
-    "text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground",
-    "bg-card text-foreground border border-border", "text-muted-foreground",
-    "font-semibold", "HERMES_HOME", "~/.hermes", "w",
-    "number", "string", "object", "15rem", "12rem", "13rem", "0 0.75rem 0 0",
-    "0.25rem", "0.625rem", "  in", "  out", "separate", "tbody", "row", "flex", "flex-start",
-    "://", ".", ".tmp", "replace", "·", "t", "MCP ", "TOOLS ", "CTX ", "k/", " tok", " / ",
-    " tokens", " tok/s", "% | ", " active | ", " lazy | ", " off", " enabled", "MCP servers | ",
-    "% success across ", " calls this session", " context", "context —", "+", "% context",
-    "Sessemetry", "Session telemetry backend: per-session tool-call outcomes from the local ledger",
-    "plugin_api.py", "MIT", "standalone", ">=0.23.3", "desktop", "observability",
-    "sessions", "tools", "mcp", "rfran059", "1.4.0",
-    "name", "label", "version", "api", "description", "kind", "author", "license",
-    "requires_hermes", "tags", "provides_hooks", "manifest_version", "api_version",
-    "Session telemetry status bar: tool-call success rate, MCP server health, and context/cost readout for the focused chat. All values come from the live session (gateway RPC + local tool ledger); nothing is configured per-user.",
-    "Bounded millisecond count; never raises, never discards the outcome.",
-    "Append under the interprocess lock. False when the lock could not be taken.",
-    "Hermes calls plugin hooks with keyword arguments.",
+ "ok", "error", "blocked", "cancelled", "timeout", "other", "unknown",
+ "session_id", "tool_name", "duration_ms", "status", "tool", "ms", "session", "ts",
+ "post_tool_call", "plugin-data", "sessemetry", "tool_calls.jsonl", ".ledger.lock",
+ # Hermes-home resolution (mirrors hermes_constants.get_hermes_home):
+ # env names, the Windows platform default, and its data-dir suffix.
+ "HERMES_HOME", "HERMES_DATA_DIR_SUFFIX", "LOCALAPPDATA", "nt", "hermes_constants",
+ "SESSEMETRY_LEGACY_HOME", "_shared.py", "sessemetry_shared", ".upgrade-authorized", ".upgrade-authorized*", ".upgrade-authorized.", ".publish.", ".tmp", ".upgrade-provenance.json", ".retire.", "source", "baseline", "publication sync failed", "state", "prepared", ".pretrim.", ".pretrim-recovery", ".retire", "covered", "ascii", "sessemetry_gen", "sessemetry_src", "sessemetry_covered", "sessemetry_tail", "marker",
+ "sessemetry_marker", "wb", "xb", "carried", "recovery copy sync failed", "recovery copy verification failed", "proceed", "retry", "done", "io-error", "absent", "unreadable", "0", "9", "/\\",
+ "AppData/Local", "AppData", "Local", "hermes", ".hermes",
+ "utf-8", "r", "a", "a+b", "rb", "\n", "\r", ",", ":", "", " ", "s", "x",
+ "/summary", "session must not be blank", "session id too long",
+ "tool ledger unavailable", "failed", "avg_ms", "by_status", "success_pct",
+ "total", "top_tools",
+ "@hermes/plugin-sdk", "react/jsx-runtime", "statusBar.right",
+ "sessemetry-tools", "sessemetry-mcp", "sessemetry-ctx",
+ "mcp-servers", "usage", "summary",
+ "mcp.servers.status", "session.stats", "session.usage", "focusedSessionId", "focusedUsage", "/summary?session=", "malformed mcp.servers.status reply",
+ "malformed server entry in mcp.servers.status",
+ "malformed tool count in mcp.servers.status",
+ "malformed server status in mcp.servers.status",
+ "malformed session usage reply", "session usage reply is for another session",
+ "unknown method", "malformed /summary reply", "/summary replied for another session",
+ "inconsistent /summary counts", "malformed /summary duration",
+ "missing /summary status breakdown", "malformed /summary status breakdown",
+ "malformed /summary tool row", "inconsistent /summary tool rows",
+ "connected", "lazy", "connecting", "disabled", "configured", "active", "idle", "off",
+ "?", "input", "input_tokens", "output", "output_tokens",
+ "cache_read", "cache_read_tokens", "cache_write",
+ "cache_write_tokens", "cache_hit_pct", "cache_hit_percent", "context_used",
+ "context_tokens", "context_max", "context_length", "context_percent",
+ "total_tokens", "avg_tps", "tokens_per_s", "compressions", "compression_count",
+ "reasoning", "reasoning_tokens", "none", "any",
+ "TOOLS", "MCP", "CTX", "TOOLS —", "TOOLS !", "MCP !", "MCP —", "CTX —", "CTX !",
+ "context", "session tokens", "reasoning", "cache hit", "cache read",
+ "calls", "success rate", "errors", "avg duration", "Summary",
+ "Top failed tools", "Tool health",
+ "Tool ledger unavailable", "Tool ledger unavailable — the Sessemetry backend did not answer",
+ "Tool ledger unavailable — the Sessemetry backend did not answer.",
+ "No tool calls recorded yet", "Tool call success rate this session (local ledger)",
+ "MCP servers", "MCP server health (gateway-wide, cached state)", "MCP unreachable",
+ "MCP status unavailable — the gateway did not answer mcp.servers.status",
+ "No MCP servers configured", "Server status is unavailable right now.",
+ "Session usage", "Session usage unavailable — the gateway did not answer session.stats",
+ "No session usage available", "Focused-session context usage", "live tok/s",
+ "context —", "tok", "tokens", "tok/s", "—", "?t",
+ "%", "s", "ms", "k", "/", "|", " | ", "●", "◐", "◌", "○", "!",
+ "warning", "info", "button", "span", "div", "table", "caption",
+ "tr", "th", "td", "type", "left", "right", "nowrap", "tabular-nums", "anywhere",
+ "flex items-baseline justify-between", "truncate text-muted-foreground",
+ "shrink-0 text-right font-semibold tabular-nums text-foreground",
+ "flex flex-col gap-0 leading-tight",
+ "inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem] transition-colors",
+ "text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground",
+ "bg-card text-foreground border border-border", "text-muted-foreground",
+ "font-semibold", "HERMES_HOME", "~/.hermes", "w",
+ "number", "string", "object", "15rem", "12rem", "13rem", "0 0.75rem 0 0",
+ "0.25rem", "0.625rem", "  in", "  out", "separate", "tbody", "row", "flex", "flex-start",
+ "://", ".", ".tmp", "replace", "·", "t", "MCP ", "TOOLS ", "CTX ", "k/", " tok", " / ",
+ " tokens", " tok/s", "% | ", " active | ", " lazy | ", " off", " enabled", "MCP servers | ",
+ "% success across ", " calls this session", " context", "context —", "+", "% context",
+ "Sessemetry", "Session telemetry backend: per-session tool-call outcomes from the local ledger",
+ "plugin_api.py", "MIT", "standalone", ">=0.23.3", "desktop", "observability",
+ "sessions", "tools", "mcp", "rfran059", "1.4.0",
+ "name", "label", "version", "api", "description", "kind", "author", "license",
+ "requires_hermes", "tags", "provides_hooks", "manifest_version", "api_version",
+ "Session telemetry status bar: tool-call success rate, MCP server health, and context/token readout for the focused chat. All values come from the live session (gateway RPC + local tool ledger); nothing is configured per-user.",
+ "Bounded millisecond count; never raises, never discards the outcome.",
+ "Append under the interprocess lock. False when the lock could not be taken.",
+ "Hermes calls plugin hooks with keyword arguments.",
 }
 ALLOWED_BYTES_LITERALS = {b"\n", b"\r", b""}
 
@@ -159,6 +149,26 @@ HARNESS_VOCABULARY = {
     'ALLOWED_BYTES_LITERALS', 'ALLOWED_REGEX_LITERALS', 'ALLOWED_STRING_LITERALS',
     'AppData/Local/hermes/tools/node-26.12.1-win32-x64/node.exe',
     'CTX rejects a reply that names another session', 'CTX scope is sid via session.stats',
+    'estimateCost', 'costView', 'toolbarCost', 'provider',
+    'CTX label separates context from percentage',
+    '$', 'cost',
+    'live-prices', 'model.options',     'cost_status', 'cost_usd',     'slug', 'pricing', 'providers', 'free', 'paid_equivalent', 'cache', 'write',
+    'unit', 'units', 'pricing_unit',
+    'per1m', 'fmtCost', 'paid_equivalent', 'resolveLiveRates', 'money',
+    'CTX label separates context from percentage',
+    'CTX ${(used / 1000).toFixed(1)}k/${(max / 1000).toFixed(0)}k', ' | ${pct}%',
+    'toolbar label puts the | divider before the percentage',
+    'CTX: toolbar label puts the | divider before the percentage and carries no cost',
+    'live tok/s accepts fractional throughput', 'const rateNumber = v =>',
+    'avg_tps: pickRate(inner && inner.avg_tps, body.tokens_per_s)',
+    'hover panel shows live tok/s from fractional tokens_per_s',
+    'CTX: hover panel shows live tok/s from fractional tokens_per_s',
+    'CTX: reconstructed session.stats shape normalises nested counters without cost',
+    'cost surface removed', 'carries no cost',
+    'label drops the divider', '` | ${pct}%`', '` ${pct}%`',
+    'fractional throughput truncated to integer',
+    'avg_tps: pickRate(inner && inner.avg_tps, body.tokens_per_s),',
+    'avg_tps: pick(inner && inner.avg_tps, body.tokens_per_s),',
     'CTX: a genuine stats failure propagates instead of reading as empty', 'FAIL', 'HARNESS_VOCABULARY',
     'HARNESS_VOCABULARY_BYTES', 'JSON parse failure (redacted)', 'JavaScript scan failure (redacted)', 'L',
     'LINE_TERMINATORS', 'MCP sourced from mcp.servers.status', 'MCP: malformed reply is a failure', 'Object',
@@ -172,32 +182,25 @@ HARNESS_VOCABULARY = {
     '_OBJECT_PREV_KEYWORDS', '_OBJECT_PREV_PUNCT', '_PRICING_WORDS', '_RE', '_REGEX_PRECEDING_KEYWORDS',
     '_TELEMETRY_CONTEXT_KEYS', '_TELEMETRY_COUNTER_KEYS', '__init__.py', '__main__', '_augassign', '`',
     'a genuine stats failure propagates', 'a nested session id that disagrees with the focused chat is rejected',
-    'a nested session identifier is rejected too', 'absolute local path', 'actual cost pairing coherent',
-    'alias', 'arg', 'args', 'assertExactCostSurface', 'assign', 'async', 'at', 'attr', 'audit self-check: L',
+    'a nested session identifier is rejected too', 'absolute local path', 
+    'alias', 'arg', 'args', 'assign', 'async', 'at', 'attr', 'audit self-check: L',
     'audit self-check: harness does not parse', 'await', 'behavioral mutation not precisely detected: ',
     'binary', 'byprovider', 'bytes literal (review)', 'bytes value (redacted)', 'cannot find module', 'catch',
     'charAt', 'code', 'code === -32601', 'comment-keeps-fragment fallback', 'completion', 'const',
     'const focusedId = useValue(host.state.focusedSessionId)',
     'const liveMismatch = Boolean(liveUsage && liveUsage.sessions.some(s => s !== sid))',
-    'const liveMismatch = false', 'const pair = family(body) || family(inner)',
-    'const pair = family(inner) || family(body)',
-    'const pair = family(inner) || family(body) || { status: undefined, amount: undefined }',
-    'const pair = { status: (family(inner) || family(body) || {}).status, amount: (family(body) || family(inner) || {}).amount }',
-    'const unsupported = code === -32601 || (code === undefined && /unknown method/i.test(message))',
+    'const liveMismatch = false',                 'const unsupported = code === -32601 || (code === undefined && /unknown method/i.test(message))',
     'const unsupported = true', 'const unsupported = true // code === -32601 unknown method',
-    'context_used_tokens', 'cost shows only money or —', 'cost status and amount come from one level',
-    'cost status and amount come from one level (no mixed pairing)', 'credential assignment (redacted)',
+    'context_used_tokens', 
+    'credential assignment (redacted)',
     'credential-like value (redacted)', 'dashboard', 'delete', 'dict', 'do', 'duplicate mapping key', 'duration',
-    'else', 'end_lineno', 'endsWith', 'entries', 'equivalent', 'erp_', 'estimator prices from live rates',
-    'every', 'exact cost surfaces asserted', 'exec', 'fabricated counter fallback', 'fallback',
-    'falls back to session.usage only for an unsupported method', 'false', 'family(body)', 'family(inner)',
-    'filter', 'finally', 'find', 'float', 'focusedUsage fallback identity-checked',
+    'else', 'end_lineno', 'endsWith', 'entries', 'equivalent', 'erp_',     'every', 'exec', 'fabricated counter fallback', 'fallback',
+    'falls back to session.usage only for an unsupported method', 'false',     'filter', 'finally', 'find', 'float', 'focusedUsage fallback identity-checked',
     'focusedUsage fallback needs a focused session', 'for', 'forEach', 'function',
-    'genuinely mixed cost pairing', 'get', 'getprovider', 'getproviders', 'has', 'host-evidence.json',
+    'get', 'getprovider', 'getproviders', 'has', 
     "host.request('mcp.servers.status', {})",
-    "host.request('model.options', { session_id: sid, explicit_only: true })",
-    "host.request('session.stats', { session_id: sid })", "host.request('session.usage', { session_id: sid })",
-    'id', 'ident', 'if', 'if (!expected || text(catalog.provider) !== expected) {', 'if (false) {', 'ignore',
+        "host.request('session.stats', { session_id: sid })", "host.request('session.usage', { session_id: sid })",
+    'id', 'ident', 'if', 'ignore',
     'includes', 'indexOf', 'int', 'isolated unmutated baseline is not clean/complete', 'js-scan-failure',
     'json-parse', 'keys', 'kwargs.get("duration_ms")', 'kwargs.get("session_id")', 'kwargs.get("tool_name")',
     'ledger hook registers native kwargs', 'length', 'let', 'lineno', 'liveUsage.sessions.some(s => s !== sid)',
@@ -206,15 +209,11 @@ HARNESS_VOCABULARY = {
     'money literal', 'mutation did not apply: ', 'n', 'no plugin-level authentication', 'node', 'not ok', 'null',
     'numeric pricing assignment', 'numeric telemetry fallback', 'ok ', 'padEnd', 'padStart', 'paid', 'param',
     'parity-check.cjs', 'payload', 'pct', 'per', 'percent', 'plugin.js', 'plugin.test.cjs', 'plugin.yaml',
-    'posonlyargs', 'pric', 'pricing/paid_equivalent consumed live', 'producer-trace.json',
-    'provider confirmation is required: omitted provider never guesses',
-    'provider isolation holds when the catalog omits its own provider',
-    'provider isolation: a provider-less catalog never prices confirmed usage', 'providerbyname',
+    'posonlyargs', 'pric',             'providerbyname',
     'providerindex', 'providermap', 'providerregistry', 'providersbyname', 'punct', 'py-parse',
-    'query uses session.stats with the focused session id', 'rate', 'rates sourced from model.options',
-    'rates.paid_equivalent', 'reduce', 'regex', 'register_hook("post_tool_call"',
-    'removed focusedUsage identity check', 'removed provider-confirmation check', 'return',
-    'reversed cost-family precedence', 'round', 'row.get("session")', 'row.pricing[id]', 'rsplit',
+    'query uses session.stats with the focused session id', 'rate',     'reduce', 'regex', 'register_hook("post_tool_call"',
+    'removed focusedUsage identity check', 'return',
+    'round', 'row.get("session")', 'rsplit',
     'seed_controls', 'sessemetry-mutant-', 'session.usage fallback gated to unsupported-method', 'session_usage',
     'set', 'size', 'slice', 'some', 'split', 'startsWith', 'static', 'stats', 'status not in VALID_STATUS',
     'structural', 'substr', 'substring', 'summary filters session + recognised status', 'syntaxerror',
@@ -235,8 +234,6 @@ HARNESS_VOCABULARY_BYTES = {
 # Exact-text allowlist for runtime regex literals. Every regex in shipped
 # code must be enumerated here (reviewed), or it is an unclassified literal.
 ALLOWED_REGEX_LITERALS = {
-    r"/^\$\d+(?:\.\d+)?$/",
-    r"/^\d+\.\d\d$/",
     "/unknown method/i",
 }
 
@@ -3757,184 +3754,40 @@ def seed_controls() -> list[str]:
             failures.append(
                 f"unrelated-scope control failed: lines={sorted(_dirty_lines)!r} {unrelated_found!r}")
 
-        # Executable shipped-estimator mutation control: mutate the REAL
-        _plugin_path = ROOT / "desktop" / "plugin.js"
-        _needle = "let amount = input * r[0] + output * r[1]"
-        _mutated_stmt = "let amount = input * r[0] * 3.25 + output * r[1]"
-        try:
-            _src = _plugin_path.read_text(encoding="utf-8")
-        except Exception:
-            _src = ""
-        if _src.count(_needle) != 1:
-            failures.append("shipped-estimator mutation control: needle not exactly once")
-        else:
-            _clean_probe = root / "mutant-baseline.js"
-            _clean_probe.write_text(_src, encoding="utf-8")
-            _clean_found = scan_file(_clean_probe)
-            _clean_pricing = {(f[1], f[3]) for f in _clean_found
-                              if f[2] == "numeric pricing assignment"}
-            if _clean_pricing:
-                failures.append(
-                    f"shipped-estimator mutation control: baseline not clean: {sorted(_clean_pricing)!r}")
-            _mut_probe = root / "mutant-estimator.js"
-            _mut_probe.write_text(_src.replace(_needle, _mutated_stmt), encoding="utf-8")
-            _mut_found = scan_file(_mut_probe)
-            _est_line = None
-            for _n, _ln in enumerate(_src.splitlines(), 1):
-                if _needle in _ln:
-                    _est_line = _n
-                    break
-            _want = (_est_line, safe_id("3.25"))
-            _got = {(f[1], f[3]) for f in _mut_found
-                    if f[2] == "numeric pricing assignment"}
-            if _want not in _got or _clean_pricing:
-                failures.append(
-                    f"shipped-estimator mutation control failed: want={_want!r} got={sorted(_got)!r}")
+        # Executable shipped-file mutation control: append a pricing fallback to a
+        # copy of a JS source and prove the scanner flags it at the exact injected line.
+        def _shipped_probe_control(_label, _read):
+            try:
+                _base = _read()
+            except Exception:
+                return f"shipped-file control could not read source ({_label}): read failed"
+            _inject = "const pricingFallback = live ?? 3.25;"
+            _out = _base + ("" if not _base or _base.endswith("\n") else "\n") + _inject + "\n"
+            _probe = root / f"mutant-shipped-{_label}.js"
+            _probe.write_text(_out, encoding="utf-8")
+            _line = _out[: _out.rindex(_inject)].count("\n") + 1
+            _found = scan_file(_probe)
+            _want = (_line, safe_id("3.25"))
+            _got = {(f[1], f[3]) for f in _found if f[2] == "numeric pricing assignment"}
+            if _want in _got:
+                return None
+            return f"shipped-file mutation control failed ({_label}): want={_want!r} got={sorted(_got)!r}"
 
-        # Executable indexed-fallback mutation control: insert
-        _needle2 = "const r = [rate(effective.input), rate(effective.output), rate(effective.cache)]"
-        if _src.count(_needle2) != 1:
-            failures.append("indexed-fallback mutation control: needle not exactly once")
-        else:
-            _ins_line = next(n for n, ln in enumerate(_src.splitlines(), 1)
-                             if _needle2 in ln)
-            _mut2_src = _src.replace(
-                _needle2, _needle2 + "\n  r[0] ??= 3.25")
-            _mut2_probe = root / "mutant-indexed.js"
-            _mut2_probe.write_text(_mut2_src, encoding="utf-8")
-            _mut2_found = scan_file(_mut2_probe)
-            _want2 = (_ins_line + 1, safe_id("3.25"))
-            _got2 = {(f[1], f[3]) for f in _mut2_found
-                     if f[2] == "numeric pricing assignment"}
-            if _want2 not in _got2:
-                failures.append(
-                    f"indexed-fallback mutation control failed: want={_want2!r} got={sorted(_got2)!r}")
-
-        # Executable helper-declaration mutation control: hide the
-        _mut3_src = _src.replace(
-            _needle, "let amount = input * r[0] * tweak(r[0]) + output * r[1]")
-        _mut3_src += "\nfunction tweak(v) { return v === null ? 3.25 : v; }\n"
-        _mut3_probe = root / "mutant-helper.js"
-        _mut3_probe.write_text(_mut3_src, encoding="utf-8")
-        _mut3_found = scan_file(_mut3_probe)
-        _want3 = (len(_src.splitlines()) + 2, safe_id("3.25"))
-        _got3 = {(f[1], f[3]) for f in _mut3_found
-                 if f[2] == "numeric pricing assignment"}
-        if _want3 not in _got3:
-            failures.append(
-                f"helper-declaration mutation control failed: want={_want3!r} got={sorted(_got3)!r}")
-
-        # Executable param-default mutation control: the bundled value
-        _mut4_src = _src.replace(
-            _needle, "let amount = input * r[0] * tweak() + output * r[1]")
-        _mut4_src += "\nfunction tweak(v = 3.25) { return v; }\n"
-        _mut4_probe = root / "mutant-helper-default.js"
-        _mut4_probe.write_text(_mut4_src, encoding="utf-8")
-        _mut4_found = scan_file(_mut4_probe)
-        _want4 = (len(_src.splitlines()) + 2, safe_id("3.25"))
-        _got4 = {(f[1], f[3]) for f in _mut4_found
-                 if f[2] == "numeric pricing assignment"}
-        if _want4 not in _got4:
-            failures.append(
-                f"param-default mutation control failed: want={_want4!r} got={sorted(_got4)!r}")
-
-        # Parenthesized-undefined mutation: tweak((undefined)) still
-        _mut5_src = _src.replace(
-            _needle, "let amount = input * r[0] * tweak((undefined)) + output * r[1]")
-        _mut5_src += "\nfunction tweak(v = 3.25) { return v; }\n"
-        _mut5_probe = root / "mutant-helper-paren-undef.js"
-        _mut5_probe.write_text(_mut5_src, encoding="utf-8")
-        _mut5_found = scan_file(_mut5_probe)
-        _want5 = (len(_src.splitlines()) + 2, safe_id("3.25"))
-        _got5 = {(f[1], f[3]) for f in _mut5_found
-                 if f[2] == "numeric pricing assignment"}
-        if _want5 not in _got5:
-            failures.append(
-                f"paren-undefined mutation control failed: want={_want5!r} got={sorted(_got5)!r}")
-
-        # Arrow-default mutation: the bundled value hides in a block-bodied
-        _mut6_src = _src.replace(
-            _needle, "let amount = input * r[0] * tweak() + output * r[1]")
-        _mut6_src += "\nconst tweak = (v = 3.25) => v;\n"
-        _mut6_probe = root / "mutant-arrow-default.js"
-        _mut6_probe.write_text(_mut6_src, encoding="utf-8")
-        _mut6_found = scan_file(_mut6_probe)
-        _want6 = (len(_src.splitlines()) + 2, safe_id("3.25"))
-        _got6 = {(f[1], f[3]) for f in _mut6_found
-                 if f[2] == "numeric pricing assignment"}
-        if _want6 not in _got6:
-            failures.append(
-                f"arrow-default mutation control failed: want={_want6!r} got={sorted(_got6)!r}")
-
-        # Forward numeric binding mutation: a plain constant declared
-        _mut7_src = _src.replace(
-            _needle, "let amount = input * r[0] * EST_MULT + output * r[1]")
-        _mut7_src += "\nconst EST_MULT = 3.25;\n"
-        _mut7_probe = root / "mutant-forward-const.js"
-        _mut7_probe.write_text(_mut7_src, encoding="utf-8")
-        _mut7_found = scan_file(_mut7_probe)
-        _want7 = (len(_src.splitlines()) + 2, safe_id("3.25"))
-        _got7 = {(f[1], f[3]) for f in _mut7_found
-                 if f[2] == "numeric pricing assignment"}
-        if _want7 not in _got7:
-            failures.append(
-                f"forward-const mutation control failed: want={_want7!r} got={sorted(_got7)!r}")
-
-        # Object-method mutation: a neutrally named method on a helper
-        _mut9_src = _src.replace(
-            _needle, "let amount = input * r[0] * helper.multiplier() + output * r[1]")
-        _mut9_src = "const helper = { multiplier() { return 3.25; } };\n" + _mut9_src
-        _mut9_probe = root / "mutant-object-method.js"
-        _mut9_probe.write_text(_mut9_src, encoding="utf-8")
-        _mut9_found = scan_file(_mut9_probe)
-        _want9 = (1, safe_id("3.25"))
-        _got9 = {(f[1], f[3]) for f in _mut9_found
-                 if f[2] == "numeric pricing assignment"}
-        if _want9 not in _got9:
-            failures.append(
-                f"object-method mutation control failed: want={_want9!r} got={sorted(_got9)!r}")
-
-        # Object-method DEFAULT mutation: omitted argument reaches the
-        _mut10_src = _src.replace(
-            _needle, "let amount = input * r[0] * helper.multiplier() + output * r[1]")
-        _mut10_src = "const helper = { multiplier(v = 3.25) { return v; } };\n" + _mut10_src
-        _mut10_probe = root / "mutant-object-method-default.js"
-        _mut10_probe.write_text(_mut10_src, encoding="utf-8")
-        _mut10_found = scan_file(_mut10_probe)
-        _want10 = (1, safe_id("3.25"))
-        _got10 = {(f[1], f[3]) for f in _mut10_found
-                  if f[2] == "numeric pricing assignment"}
-        if _want10 not in _got10:
-            failures.append(
-                f"object-method default mutation failed: want={_want10!r} got={sorted(_got10)!r}")
-
-        # Object.assign mutation: the bundled multiplier arrives via an
-        _mut11_src = _src.replace(
-            _needle, "let amount = input * r[0] * helper.mult + output * r[1]")
-        _mut11_src = "const helper = {};\nObject.assign(helper, { other: 1 }, { mult: 3.25 });\n" + _mut11_src
-        _mut11_probe = root / "mutant-object-assign.js"
-        _mut11_probe.write_text(_mut11_src, encoding="utf-8")
-        _mut11_found = scan_file(_mut11_probe)
-        _want11 = (2, safe_id("3.25"))
-        _got11 = {(f[1], f[3]) for f in _mut11_found
-                  if f[2] == "numeric pricing assignment"}
-        if _want11 not in _got11:
-            failures.append(
-                f"object-assign mutation failed: want={_want11!r} got={sorted(_got11)!r}")
-
-        # Bracket-notation mutation: helper['mult'] = 3.25 feeding a
-        _mut12_src = _src.replace(
-            _needle, "let amount = input * r[0] * helper.mult + output * r[1]")
-        _mut12_src = "const helper = {};\nhelper['mult'] = 3.25;\n" + _mut12_src
-        _mut12_probe = root / "mutant-bracket-write.js"
-        _mut12_probe.write_text(_mut12_src, encoding="utf-8")
-        _mut12_found = scan_file(_mut12_probe)
-        _want12 = (2, safe_id("3.25"))
-        _got12 = {(f[1], f[3]) for f in _mut12_found
-                  if f[2] == "numeric pricing assignment"}
-        if _want12 not in _got12:
-            failures.append(
-                f"bracket-write mutation failed: want={_want12!r} got={sorted(_got12)!r}")
+        _shipped_path = ROOT / "desktop" / "plugin.js"
+        _shipped_err = _shipped_probe_control("real", lambda: _shipped_path.read_text(encoding="utf-8"))
+        if _shipped_err:
+            failures.append(_shipped_err)
+        _nonl_err = _shipped_probe_control("nonewline", lambda: "const a = 1")
+        if _nonl_err:
+            failures.append(_nonl_err)
+        _unreadable_err = _shipped_probe_control(
+            "unreadable", lambda: (_ for _ in ()).throw(OSError("simulated unreadable source")))
+        if not _unreadable_err or "read failed" not in _unreadable_err:
+            failures.append("shipped-file control did not report unreadable source")
+        _badutf_err = _shipped_probe_control(
+            "invalid-utf8", lambda: b"\xff\xfeSECRET_SENTINEL".decode("utf-8"))
+        if not _badutf_err or "read failed" not in _badutf_err or "SECRET_SENTINEL" in _badutf_err:
+            failures.append("shipped-file control did not redact invalid UTF-8 read failure")
 
         # Executable recorder mutation control: fabricate the shipped
         _rec_path = ROOT / "__init__.py"
@@ -4107,8 +3960,7 @@ def _prepare_harness(work: Path, plugin_js_text: str):
     (work / "desktop").mkdir(parents=True, exist_ok=True)
     (work / "tests").mkdir(parents=True, exist_ok=True)
     (work / "desktop" / "plugin.js").write_text(plugin_js_text, encoding="utf-8")
-    for name in ("plugin.test.cjs", "parity-check.cjs", "producer-trace.json",
-                 "host-evidence.json"):
+    for name in ("plugin.test.cjs", "parity-check.cjs"):
         src = ROOT / "tests" / name
         if src.exists():
             (work / "tests" / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
@@ -4129,10 +3981,9 @@ def provenance_checks() -> list[str]:
         ("session.usage fallback gated to unsupported-method", "code === -32601" in js and "host.request('session.usage', { session_id: sid })" in js and "falls back to session.usage only for an unsupported method" in node_tests and "a genuine stats failure propagates" in node_tests),
         ("focusedUsage fallback identity-checked", "liveUsage.sessions.some(s => s !== sid)" in js and "focusedUsage fallback needs a focused session" in node_tests),
         ("MCP sourced from mcp.servers.status", "host.request('mcp.servers.status', {})" in js and "MCP: malformed reply is a failure" in node_tests),
-        ("rates sourced from model.options", "host.request('model.options', { session_id: sid, explicit_only: true })" in js and "malformed model.options reply" in js),
-        ("pricing/paid_equivalent consumed live", "row.pricing[id]" in js and "rates.paid_equivalent" in js and "estimator prices from live rates" in node_tests),
-        ("actual cost pairing coherent", "family(inner)" in js and "family(body)" in js and "cost status and amount come from one level" in node_tests),
-        ("exact cost surfaces asserted", "assertExactCostSurface" in node_tests and "cost shows only money or —" in node_tests),
+        ("CTX label separates context from percentage", "CTX ${(used / 1000).toFixed(1)}k/${(max / 1000).toFixed(0)}k" in js and " | ${pct}%" in js and "toolbar label puts the | divider before the percentage" in node_tests),
+        ("live tok/s accepts fractional throughput", "const rateNumber = v =>" in js and "avg_tps: pickRate(inner && inner.avg_tps, body.tokens_per_s)" in js and "hover panel shows live tok/s from fractional tokens_per_s" in node_tests),
+        ("cost surface removed", all(term not in js for term in ("cost_status", "cost_usd", "estimateCost", "costView", "fmtCost", "toolbarCost", "live-prices", "model.options", "paid_equivalent", "resolveLiveRates", "money", "pricing")) and "carries no cost" in node_tests),
         ("ledger hook registers native kwargs", 'register_hook("post_tool_call"' in py and 'kwargs.get("session_id")' in py and 'kwargs.get("tool_name")' in py and 'kwargs.get("duration_ms")' in py),
         ("summary filters session + recognised status", 'row.get("session")' in api and 'status not in VALID_STATUS' in api and "test_session_filter_and_counts" in py_tests and "test_rows_without_a_valid_status_are_not_counted_as_success" in py_tests),
         ("README documents /summary trust boundary", "no plugin-level authentication" in readme and "local gateway/dashboard trust boundary" in readme),
@@ -4164,19 +4015,15 @@ def provenance_checks() -> list[str]:
          js.replace("const liveMismatch = Boolean(liveUsage && liveUsage.sessions.some(s => s !== sid))",
                     "const liveMismatch = false"),
          {"the focusedUsage fallback needs a focused session and matching identity"}),
-        ("reversed cost-family precedence",
-         js.replace("const pair = family(inner) || family(body)", "const pair = family(body) || family(inner)"),
-         {"cost status and amount come from one level (no mixed pairing)"}),
-        ("genuinely mixed cost pairing",
-         js.replace("const pair = family(inner) || family(body) || { status: undefined, amount: undefined }",
-                    "const pair = { status: (family(inner) || family(body) || {}).status, amount: (family(body) || family(inner) || {}).amount }"),
-         {"cost status and amount come from one level (no mixed pairing)"}),
-        ("removed provider-confirmation check",
-         js.replace("if (!expected || text(catalog.provider) !== expected) {",
-                    "if (false) {"),
-         {"provider isolation holds when the catalog omits its own provider",
-          "provider isolation: a provider-less catalog never prices confirmed usage",
-          "provider confirmation is required: omitted provider never guesses"}),
+        ("label drops the divider",
+         js.replace("` | ${pct}%`", "` ${pct}%`"),
+         {"CTX: toolbar label puts the | divider before the percentage and carries no cost",
+          "the focusedUsage fallback needs a focused session and matching identity"}),
+        ("fractional throughput truncated to integer",
+         js.replace("avg_tps: pickRate(inner && inner.avg_tps, body.tokens_per_s),",
+                    "avg_tps: pick(inner && inner.avg_tps, body.tokens_per_s),"),
+         {"CTX: hover panel shows live tok/s from fractional tokens_per_s",
+          "CTX: reconstructed session.stats shape normalises nested counters without cost"}),
         ("fabricated counter fallback",
          js.replace("    : liveMismatch ? null : liveUsage",
                     "    : liveMismatch ? { input: 12345, output: 678, total: 13023, context_used: 424242, context_max: 1048576, context_percent: 40, sessions: [] } : liveUsage"),

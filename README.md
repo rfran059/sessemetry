@@ -1,6 +1,6 @@
 # Sessemetry
 
-Session telemetry for the Hermes desktop status bar — tool-call success rate, MCP server health, and context/cost, in one install.
+Session telemetry for the Hermes desktop status bar — tool-call success rate, MCP server health, and context/tokens, in one install.
 
 ## Install
 
@@ -68,24 +68,9 @@ Three chips, ordered TOOLS · MCP · CTX:
 
 - **TOOLS** — success rate for the focused chat, from a local append-only ledger.
 - **MCP** — configured/enabled servers and tool counts with connection state. **Gateway-wide**, not per-session: MCP servers are machine-level, so every chat shows the same figure.
-- **CTX** — context used/max, tokens and cost for the focused chat.
+- **CTX** — context used/max, tokens and live throughput for the focused chat.
 
 TOOLS and CTX follow the focused session. A failed request renders `!` (`TOOLS !`, `MCP !`) with an "unavailable" tooltip and notification, so unavailable never looks like "nothing recorded".
-
-### Cost
-
-Cost is priced from the gateway's own `model.options` rates — estimates use whatever rates the gateway currently publishes (refreshed at most once a minute), so there is no bundled price table to go stale in this plugin. When the gateway has no rate for a model, or routing can't be confirmed for the session's provider, the chip shows `—`.
-
-| Shown | Meaning |
-|---|---|
-| `$1.25` | an actual charge reported by the gateway |
-| `$2.40` | an estimate from live published rates |
-| `—` | no actual charge or usable estimate available |
-
-The toolbar chip shows only `—` or `$XXX.XX` (two decimals, no prefix or
-label); the hover detail may mark an estimate with `~`.
-
-An unknown cost is never shown as `$0.00`.
 
 ## Privacy
 
@@ -123,7 +108,7 @@ node tests/parity-check.cjs --skip-baselines   # candidate self-checks only, no 
 verbatim, and the MCP chip label for connected / lazy / disabled / failed / empty
 fixtures against `mcp-status-bar`, asserting the one intentional difference (an
 unknown tool count renders `?t` instead of a partial sum). CTX is not
-compared: it prices from live gateway rates only, so the replaced plugin's bundled
-snapshot is gone by design — CTX behaviour is covered by `tests/plugin.test.cjs`.
+compared: its context/token readout comes from `session.stats` and is covered by
+`tests/plugin.test.cjs`.
 
 MIT licensed.

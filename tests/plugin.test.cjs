@@ -2,7 +2,7 @@
  * Sessemetry desktop tests (node:test).
  *
  * Two layers:
- *  1. PURE logic — rate resolution states, the single estimator, costView, fmtCost.
+ *  1. PURE logic — payload normalisation and chipView aggregation.
  *  2. RENDERED chips — the real components are invoked with controlled hook state
  *     and their captured queryFns are executed against a stubbed gateway, so RPC
  *     names, session params, enablement, provenance labels, error states and
@@ -50,9 +50,7 @@ function load({ queries = {}, requests = {}, sessionId = SID, focusedUsage = nul
     useQuery: opts => {
       recorded.push(opts)
       // Full-key lookup when the test supplies one (JSON of the whole
-      // queryKey), so cache-isolation regressions — e.g. provider dropping
-      // out of the live-prices key — are observable. Falls back to
-      // queryKey[1] for the many single-key fixtures.
+      // queryKey). Falls back to queryKey[1] for single-key fixtures.
       const byFullKey = queries[JSON.stringify(opts.queryKey)]
       const e = byFullKey !== undefined ? byFullKey : (queries[opts.queryKey[1]] || {})
       return { data: e.data, isError: e.isError === true, isFetching: e.isFetching === true }
@@ -64,9 +62,8 @@ function load({ queries = {}, requests = {}, sessionId = SID, focusedUsage = nul
   vm.createContext(ctx)
   vm.runInContext(src + `
     this.chipView = chipView; this.plugin = plugin;
-    this.resolveLiveRates = resolveLiveRates; this.estimateCost = estimateCost;
-    this.costView = costView; this.fmtCost = fmtCost; this.glyph = glyph;
-    this.normaliseUsage = normaliseUsage; this.counter = counter; this.rate = rate; this.money = money;
+    this.glyph = glyph;
+    this.normaliseUsage = normaliseUsage; this.counter = counter;
     this.ToolHealthChip = ToolHealthChip; this.McpChip = McpChip; this.ContextChip = ContextChip;
     this.TipBody = TipBody; this.Row = Row;`, ctx)
   ctx.__recorded = recorded
@@ -102,19 +99,6 @@ function tipPropsOf(node) {
   return null
 }
 
-function findButton(node) {
-  if (!node || typeof node !== 'object') return null
-  if (node.type === 'button') return node
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const button = findButton(child)
-      if (button) return button
-    }
-    return null
-  }
-  return findButton(node.children)
-}
-
 function tooltipRowsOf(plugin, node) {
   const tip = tipPropsOf(node)
   assert.ok(tip, 'expected a Tip wrapper')
@@ -146,47 +130,6 @@ function tooltipRowsOf(plugin, node) {
   return rows
 }
 
-function costSuffixOf(label) {
-  const marker = ' | '
-  const index = label.lastIndexOf(marker)
-  assert.ok(index >= 0, `expected a cost suffix in label: ${label}`)
-  return label.slice(index + marker.length)
-}
-
-function assertExactCostSurface(plugin, expectedCost, forbidden = []) {
-  const tree = plugin.ContextChip({})
-  const label = chipLabelOf(tree)
-  assert.equal(costSuffixOf(label), expectedCost, `chip label cost suffix: ${label}`)
-  assert.ok(!costSuffixOf(label).startsWith('~'),
-    `toolbar cost must not carry an estimate prefix: ${label}`)
-
-  const costRow = tooltipRowsOf(plugin, tree).find(([name]) => name === 'cost')
-  assert.ok(costRow, `expected a tooltip cost row in ${JSON.stringify(tooltipRowsOf(plugin, tree))}`)
-  // Tooltip/notification detail surfaces may mark estimates with "~"
-  // (fmtCost); strip it for the value comparison on those surfaces only.
-  assert.equal(costRow[1].replace(/^~/, ''), expectedCost, 'tooltip cost value must match the toolbar value')
-
-  const button = findButton(tree)
-  assert.ok(button && typeof button.onClick === 'function', 'expected the chip click handler')
-  const before = plugin.__notifications.length
-  button.onClick()
-  assert.equal(plugin.__notifications.length, before + 1, 'click must emit one notification')
-  const notification = plugin.__notifications[plugin.__notifications.length - 1]
-  assert.equal(costSuffixOf(notification.message).replace(/^~/, ''), expectedCost,
-    `notification cost value: ${notification.message}`)
-  const detailCost = String(notification.detail || '').split('\n')
-    .find(line => line.trimStart().startsWith('cost'))
-  assert.ok(detailCost, `expected a cost detail row in notification: ${notification.detail}`)
-  assert.equal(detailCost.trim().slice('cost'.length).trim().replace(/^~/, ''), expectedCost,
-    'notification detail cost value must match exactly')
-
-  const surfaces = `${label}\n${costRow.join(' ')}\n${notification.message}\n${notification.detail || ''}`
-  for (const phrase of forbidden) {
-    assert.ok(!surfaces.includes(phrase), `forbidden cost provenance text "${phrase}" in: ${surfaces}`)
-  }
-  return { label, costRow, notification }
-}
-
 // Internally consistent: by_status sums to total, and the failures attributed to
 // named tools equal total - ok (the plugin rejects impossible aggregates).
 const RICH = {
@@ -202,11 +145,6 @@ const RICH = {
     { tool: 'session_search', ok: 0, failed: 1 },
   ],
 }
-
-const catalog = (price, { provider = 'cpa-main', model = 'gpt-6-sol' } = {}) => ({
-  model, provider,
-  providers: [{ slug: provider, pricing: { [model]: price } }],
-})
 
 // ------------------------------------------------------------------ chipView
 
@@ -312,420 +250,16 @@ test('mcp glyphs cover all statuses plus fallback dot', () => {
   assert.equal(g('whatever'), '·')
 })
 
-// ------------------------------------------------------- live rate resolution
-
-test('active provider wins; a missing price there is MISSING, never borrowed', () => {
-  const p = load()
-  const activeHasIt = p.resolveLiveRates(catalog({ input: '$9.00', output: '$9.00' }), 'gpt-6-sol', 'cpa-main')
-  assert.equal(activeHasIt.state, 'ok')
-  assert.equal(activeHasIt.rates.input, '$9.00')
-
-  // Active provider (cpa-main) does not price the model, but another does.
-  const borrowed = p.resolveLiveRates({
-    provider: 'cpa-main',
-    providers: [
-      { slug: 'cpa-main', pricing: {} },
-      { slug: 'other', pricing: { 'gpt-6-sol': { input: '$1.00', output: '$1.00' } } },
-    ],
-  }, 'gpt-6-sol', 'cpa-main')
-  assert.equal(borrowed.state, 'missing', 'must not borrow an inactive provider rate')
-  assert.equal(borrowed.rates, null)
-})
-
-test('provider confirmation is required: omitted provider never guesses', () => {
-  const p = load()
-  // No provider in usage: unverified even when the catalog has one matching row.
-  const unconfirmed = p.resolveLiveRates({
-    providers: [{ slug: 'a', pricing: { m1: { input: '$1.00', output: '$1.00' } } }],
-  }, 'm1')
-  assert.equal(unconfirmed.state, 'unverified')
-  assert.equal(unconfirmed.rates, null)
-  // Confirmed provider: positive case preserved.
-  const confirmed = p.resolveLiveRates({
-    provider: 'a',
-    providers: [{ slug: 'a', pricing: { m1: { input: '$1.00', output: '$1.00' } } }],
-  }, 'm1', 'a')
-  assert.equal(confirmed.state, 'ok')
-  const none = p.resolveLiveRates({ providers: [] }, 'm1')
-  assert.equal(none.state, 'unverified', 'no provider named: never a guess')
-})
-
-// ------------------------------------------------------------- the estimator
-
-test('estimator prices from live rates', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 1_000_000, output: 0,
-    cache_read: 0, cache_write: 0 }
-  const out = p.estimateCost(usage, catalog({ input: '$5.00', output: '$25.00', cache: '$0.50' }))
-  assert.ok(Math.abs(out.amount - 5) < 0.01, `amount=${out.amount}`)
-  assert.equal(out.kind, 'published')
-})
-
-test('estimator never invents a figure without live pricing', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 1_000_000, output: 0,
-    cache_read: 0, cache_write: 0 }
-  assert.equal(p.estimateCost(usage, null), null)
-  assert.equal(p.estimateCost(usage, { providers: [] }), null)
-})
-
-test('free tier uses its paid equivalent; a free tier without one is unknown', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol:free', provider: 'cpa-main', cost_status: 'unknown', input: 1_000_000, output: 0,
-    cache_read: 0, cache_write: 0 }
-  const equiv = p.estimateCost(usage, catalog(
-    { free: true, paid_equivalent: { input: '$3.00', output: '$9.00', cache: '$0.30' } },
-    { model: 'gpt-6-sol:free' }))
-  assert.equal(equiv.kind, 'paid-equivalent')
-  assert.ok(Math.abs(equiv.amount - 3) < 0.01)
-
-  const bare = p.estimateCost(usage, catalog({ free: true }, { model: 'gpt-6-sol:free' }))
-  assert.equal(bare, null)
-})
-
-test('live session capture renders the dash, never a fabricated estimate', () => {
-  // Real session.stats row (state.db, sanitized) + the real catalog row for
-  // the same model id under its REAL provider slug (commandcode) recorded
-  // in tests/host-evidence.json without relabeling. The routed provider
-  // (cpa-main) has no confirmed rate in this capture, so the candidate
-  // must show a dash for BOTH the real pairing and a mismatched one --
-  // never a number it cannot justify.
-  const p = load()
-  const evidence = JSON.parse(fs.readFileSync(__dirname + '/host-evidence.json', 'utf8'))
-  const cap = evidence.live_rpc_capture
-  assert.ok(cap, 'recorded live capture must exist')
-  const usage = p.normaliseUsage(cap.session_stats_reply)
-  assert.ok(usage, 'the real stats reply must normalise')
-  assert.ok(usage.input > 0 && usage.cache_read > 0,
-    'the real reply must carry explicit input and cache-read counters')
-  assert.equal(usage.model, cap.session_stats_reply.model)
-  assert.equal(usage.provider, cap.session_stats_reply.provider)
-  assert.notEqual(cap.model_options_reply.provider, usage.provider,
-    'the capture is honest about the unconfirmed provider')
-  assert.equal(p.estimateCost(usage, cap.model_options_reply), null,
-    'unconfirmed routing must dash')
-  assert.equal(p.estimateCost(usage, { ...cap.model_options_reply, provider: 'other-router' }), null,
-    'mismatched routing must dash')
-  const view = p.costView(usage, usage.cost_usd, null)
-  assert.equal(p.toolbarCost(view), '—', 'the toolbar shows only the dash')
-})
-
-test('a non-per-million unit refuses instead of silently mispricing', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 1_000_000, output: 0,
-    cache_read: 0, cache_write: 0 }
-  const perK = p.estimateCost(usage, catalog(
-    { input: '$3.00', output: '$9.00', cache: '$0.30', unit: 'per_1k_tokens' }))
-  assert.equal(perK, null)
-  const perM = p.estimateCost(usage, catalog(
-    { input: '$3.00', output: '$9.00', cache: '$0.30', unit: 'per_million_tokens' }))
-  assert.ok(Math.abs(perM.amount - 3) < 0.01, `amount=${perM.amount}`)
-})
-
-test('unit guard rejects prefix/suffix collisions and conflicting declarations', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 1_000_000, output: 0,
-    cache_read: 0, cache_write: 0 }
-  // Substring lookalikes must not satisfy an exact allowlist.
-  assert.equal(p.estimateCost(usage, catalog(
-    { input: '$3.00', output: '$9.00', cache: '$0.30', unit: 'per_1minute' })), null)
-  assert.equal(p.estimateCost(usage, catalog(
-    { input: '$3.00', output: '$9.00', cache: '$0.30', unit: 'per_million_requests' })), null)
-  // Conflicting declarations across the fields the entry draws from refuse.
-  assert.equal(p.estimateCost(usage, catalog(
-    { input: '$3.00', output: '$9.00', cache: '$0.30',
-      units: 'per_million_tokens', pricing_unit: 'per_1m_tokens' })), null)
-  // A bad unit hiding on the paid-equivalent side refuses too.
-  const freeUsage = { ...usage, model: 'gpt-6-sol:free' }
-  assert.equal(p.estimateCost(freeUsage, catalog(
-    { free: true, unit: 'per_million_tokens',
-      paid_equivalent: { input: '$3.00', output: '$9.00', cache: '$0.30', unit: 'per_1k_tokens' } },
-    { model: 'gpt-6-sol:free' })), null)
-  // Consistent declarations on both tiers still price.
-  const ok = p.estimateCost(freeUsage, catalog(
-    { free: true, unit: 'per_million_tokens',
-      paid_equivalent: { input: '$3.00', output: '$9.00', cache: '$0.30', unit: 'per_million_tokens' } },
-    { model: 'gpt-6-sol:free' }))
-  assert.ok(ok && Math.abs(ok.amount - 3) < 0.01, `amount=${ok && ok.amount}`)
-})
-
-test('unitless catalog rows price per-million (gateway contract fixture)', () => {
-  // Producer evidence: tests/producer-trace.json, captured 2026-12-14 by
-  // executing the pinned core's _normalize_token_rates +
-  // _format_price_per_mtok (Hermes v1.0.3, 0d1146454c1f) for three
-  // spellings of the same $3/$15-per-MTok quote. This test reads that
-  // artifact, asserts every spelling emits $3.00/$15.00, then prices the
-  // emitted rows through the candidate: 2M input @ $3.00 + 1M output @
-  // $15.00 = $21.00, computed independently of the implementation.
-  const fs = require('node:fs')
-  const path = require('node:path')
-  const trace = JSON.parse(fs.readFileSync(
-    path.join(__dirname, 'producer-trace.json'), 'utf8'))
-  assert.equal(trace.revision, '0d1146454c1f98757ec420f14ab480c29dc8367e')
-  // Evidence scope is part of the contract: the artifact establishes ONLY
-  // the three recorded normalization cases. Top-level keys are asserted so
-  // no unrecorded claim (catalog inventory, upstream tests) can drift in.
-  assert.deepEqual(Object.keys(trace).sort(),
-    ['cases', 'evidence_scope', 'producer', 'recorded', 'revision', 'version'])
-  assert.ok(trace.evidence_scope.includes('three recorded cases'))
-  assert.deepEqual(trace.cases.map(c => c.spelling),
-    ['explicit per-million', 'explicit per-1K', 'unitless'])
-  for (const c of trace.cases) {
-    // The recorded quote, its declared unit, and the normalized per-token
-    // values are part of the contract: assert them, not just the labels.
-    assert.deepEqual(Object.keys(c).sort(),
-      ['emitted', 'input', 'normalized', 'spelling', 'unit'])
-    assert.deepEqual(c.emitted, { prompt: '$3.00', completion: '$15.00' },
-      `${c.spelling} must publish $3.00/$15.00`)
-    assert.equal(Number(c.normalized.prompt), 3e-6,
-      `${c.spelling} normalized prompt must be 3e-6`)
-    // The per-1K completion carries the producer's real float artifact
-    // (1.4999999999999999e-05); assert the recorded value exactly rather
-    // than rounding it away.
-    const expectedCompletion = c.spelling === 'explicit per-1K' ? 1.4999999999999999e-5 : 1.5e-5
-    assert.equal(Number(c.normalized.completion), expectedCompletion,
-      `${c.spelling} normalized completion mismatch`)
-  }
-  assert.deepEqual(trace.cases.map(c => c.input), [
-    { prompt: '3.0', completion: '15.0' },
-    { prompt: '0.003', completion: '0.015' },
-    { prompt: '3.0', completion: '15.0' },
-  ])
-  assert.deepEqual(trace.cases.map(c => c.unit),
-    ['per_1m_tokens', 'per_1k_tokens', null])
-  const emitted = trace.cases[2].emitted
-  const p = load()
-  const emittedRow = { cache: '$0.30', free: false, input: emitted.prompt, output: emitted.completion }
-  const usage = { model: 'm', provider: 'cpa-main', cost_status: 'unknown', input: 2_000_000, output: 1_000_000,
-    cache_read: 0, cache_write: 0 }
-  const out = p.estimateCost(usage, { provider: 'cpa-main', providers: [{ slug: 'cpa-main', pricing: { m: emittedRow } }] })
-  assert.ok(out && out.amount === 21, `amount=${out && out.amount}`)
-  assert.equal(p.fmtCost(p.costView(usage, null, out)), '~$21.00')
-  // Paid-equivalent tier on the same emitted contract.
-  const freeRow = { free: true, input: '$0.00', output: '$0.00',
-    paid_equivalent: { input: emitted.prompt, output: emitted.completion, cache: '$0.30' } }
-  const freeOut = p.estimateCost({ ...usage, model: 'm:free' },
-    { provider: 'cpa-main', providers: [{ slug: 'cpa-main', pricing: { 'm:free': freeRow } }] })
-  assert.ok(freeOut && freeOut.amount === 21 && freeOut.kind === 'paid-equivalent',
-    `paid-equivalent amount=${freeOut && freeOut.amount} kind=${freeOut && freeOut.kind}`)
-  assert.equal(p.fmtCost(p.costView({ ...usage, model: 'm:free' }, null, freeOut)), '~$21.00')
-})
-
-test('unit guard rejects empty or non-string declarations (presence, not truthiness)', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 1_000_000, output: 0,
-    cache_read: 0, cache_write: 0 }
-  const base = { input: '$3.00', output: '$9.00', cache: '$0.30' }
-  assert.equal(p.estimateCost(usage, catalog({ ...base, unit: '' })), null)
-  assert.equal(p.estimateCost(usage, catalog({ ...base, unit: '  ' })), null)
-  assert.equal(p.estimateCost(usage, catalog({ ...base, unit: 1000000 })), null)
-  assert.equal(p.estimateCost(usage, catalog({ ...base, unit: null })), null)
-  // An empty declaration beside a supported one still refuses.
-  assert.equal(p.estimateCost(usage, catalog(
-    { ...base, unit: 'per_million_tokens', pricing_unit: '' })), null)
-  // Genuinely absent fields keep the verified unitless path.
-  assert.ok(p.estimateCost(usage, catalog({ ...base })) !== null)
-})
-
-test('cache writes need a live write rate (no implicit bundled fallback)', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 0, output: 0,
-    cache_read: 0, cache_write: 1_000_000 }
-  assert.equal(p.estimateCost(usage, catalog({ input: '$2.00', output: '$10.00', cache: '$0.20' })), null)
-  const priced = p.estimateCost(usage, catalog(
-    { input: '$2.00', output: '$10.00', cache: '$0.20', write: '$4.00' }))
-  assert.ok(Math.abs(priced.amount - 4) < 0.01, `write=${priced.amount}`)
-})
-
-test('cache-hit percentage without a read count refuses (no undercount)', () => {
-  const p = load()
-  assert.equal(p.estimateCost(
-    { model: 'gpt-6-sol', cost_status: 'unknown', input: 1000, output: 100,
-      cache_read: null, cache_hit_pct: 40, cache_write: 0 },
-    catalog({ input: '$2.00', output: '$10.00', cache: '$1.00' })), null)
-})
-
-test('an actual charge is never re-estimated', () => {
-  const p = load()
-  assert.equal(p.estimateCost(
-    { model: 'gpt-6-sol', cost_status: 'actual', cost_usd: 1, input: 10, output: 1,
-      cache_read: 0, cache_write: 0 },
-    catalog({ input: '$2.00', output: '$10.00', cache: '$1.00' })), null)
-})
-
-// ---------------------------------------------------------------- cost display
-
-test('costView: only an actual status yields a charge; unknown keeps a null amount', () => {
-  const p = load()
-  assert.equal(JSON.stringify(p.costView({ cost_status: 'actual' }, 1.5, null)),
-    JSON.stringify({ amount: 1.5, approximate: false }))
-  assert.equal(p.costView({ cost_status: 'included' }, 0, { amount: 2, kind: 'paid-equivalent' }).amount, 2)
-  assert.equal(p.costView({ cost_status: 'unknown' }, 0, { amount: 2, kind: 'published' }).amount, 2)
-  const unknown = p.costView({ cost_status: 'unknown' }, 0, null)
-  assert.equal(unknown.amount, null, 'a reported 0 with unknown status is not a charge')
-})
-
-test('fmtCost: em dash when unavailable, $0.00 only for a real zero', () => {
-  const p = load()
-  assert.equal(p.fmtCost({ amount: null, approximate: false }), '—')
-  assert.equal(p.fmtCost({ amount: 0, approximate: false }), '$0.00')
-  assert.equal(p.fmtCost({ amount: 2, approximate: true }), '~$2.00')
-})
-
 // -------------------------------------------------------------- rendered chips
 
 const ctxUsage = (over = {}) => ({
-  model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 1_000_000, output: 0,
-  cache_read: 0, cache_write: 0, context_used: 50_000, context_max: 200_000,
-  context_percent: 25, total: 1_000_000, ...over,
-})
-
-test('CTX: unknown cost renders an em dash, never $0.00', () => {
-  const p = load({ queries: { usage: { data: { usage: ctxUsage({ model: 'mystery' }) } } } })
-  const text = textOf(p.ContextChip({}))
-  assert.ok(text.includes('—'), text)
-  assert.ok(!text.includes('$0.00'), text)
-})
-
-test('CTX: unknown status with a reported 0 does not render $0.00', () => {
-  const p = load({ queries: { usage: { data: { usage: ctxUsage({ cost_usd: 0 }) } } } })
-  const text = textOf(p.ContextChip({}))
-  assert.ok(!text.includes('$0.00'), text)
-  assert.ok(text.includes('cost') && text.includes('| —'), text)
-  assert.ok(!text.includes('Unknown'), text)
-})
-
-test('CTX: a real charge renders money with no tilde or provenance label', () => {
-  const p = load({ queries: { usage: { data: { usage: ctxUsage({ cost_status: 'actual', cost_usd: 1.25 }) } } } })
-  assertExactCostSurface(p, '$1.25', ['Actual', 'Estimated', 'Equivalent', 'live', '(Unknown)'])
-})
-
-test('CTX: included usage with a reported zero still requests live pricing (A1 regression)', () => {
-  const p = load({
-    queries: {
-      usage: { data: { usage: ctxUsage({ cost_status: 'included', cost_usd: 0 }) } },
-      'live-prices': { data: catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' }) },
-    },
-  })
-  p.ContextChip({})
-  const pricing = p.__recorded.find(q => q.queryKey[1] === 'live-prices')
-  assert.ok(pricing, 'pricing query must exist')
-  assert.equal(pricing.enabled, true, 'included usage must still ask the gateway')
-  const text = textOf(p.ContextChip({}))
-  assert.ok(text.includes('$3.00'), `expected live rate, got: ${text}`)
-  assert.ok(!text.includes('(Unknown)'), text)
-})
-
-test('CTX: actual charge does not trigger a pricing request', () => {
-  const p = load({ queries: { usage: { data: { usage: ctxUsage({ cost_status: 'actual', cost_usd: 2 }) } } } })
-  p.ContextChip({})
-  const pricing = p.__recorded.find(q => q.queryKey[1] === 'live-prices')
-  assert.equal(pricing.enabled, false)
-})
-
-test('CTX: cost shows only money or — on chip, tooltip, and notification', () => {
-  const forbidden = ['Actual', 'Estimated', 'Equivalent', 'live', 'pricing', 'provider unverified', 'no published rate']
-
-  const actual = load({
-    queries: { usage: { data: { usage: ctxUsage({ cost_status: 'actual', cost_usd: 1.25 }) } } },
-  })
-  assertExactCostSurface(actual, '$1.25', forbidden)
-
-  const estimated = load({
-    queries: {
-      usage: { data: { usage: ctxUsage() } },
-      'live-prices': { data: catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' }) },
-    },
-  })
-  assertExactCostSurface(estimated, '$3.00', forbidden)
-
-  const paidEquivalent = load({
-    queries: {
-      usage: { data: { usage: ctxUsage({ model: 'gpt-6-sol:free', provider: 'cpa-main' }) } },
-      'live-prices': { data: catalog(
-        { free: true, paid_equivalent: { input: '$3.00', output: '$12.00', cache: '$0.30' } },
-        { model: 'gpt-6-sol:free' }) },
-    },
-  })
-  assertExactCostSurface(paidEquivalent, '$3.00', forbidden)
-
-  const pending = load({
-    queries: { usage: { data: { usage: ctxUsage() } }, 'live-prices': { isFetching: true } },
-  })
-  assertExactCostSurface(pending, '—', forbidden)
-
-  const failed = load({
-    queries: { usage: { data: { usage: ctxUsage() } }, 'live-prices': { isError: true } },
-  })
-  assertExactCostSurface(failed, '—', forbidden)
-
-  const routingMismatch = load({
-    queries: {
-      usage: { data: { usage: ctxUsage({ cost_status: 'unknown', provider: 'cpa-main' }) } },
-      'live-prices': { data: { ...catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' }),
-        provider: 'other-pool' } },
-    },
-  })
-  assertExactCostSurface(routingMismatch, '—', forbidden)
-
-  const unavailableRate = load({
-    queries: { usage: { data: { usage: ctxUsage() } }, 'live-prices': { data: { providers: [] } } },
-  })
-  assertExactCostSurface(unavailableRate, '—', forbidden)
-
-  // Overflow totality with genuinely finite operands. The rate is a valid
-  // decimal-dollar quote ($1 followed by 303 zeros = 1e303) that the
-  // plugin's OWN parser accepts as finite; the overflow happens only in
-  // the weighted sum (1e6 tokens × 1e303). estimateCost itself must refuse
-  // (null), and every rendered surface must read Unknown.
-  const finiteHugeRate = '$1' + '0'.repeat(303)
-  const probe = load()
-  const parsed = probe.rate(finiteHugeRate)
-  assert.ok(Number.isFinite(parsed),
-    'fixture premise: the plugin rate parser must accept the quote as finite')
-  assert.equal(1_000_000 * parsed, Infinity,
-    'fixture premise: the unscaled weighted product must overflow')
-  const overflowUsage = ctxUsage()
-  const overflowCatalog = catalog({ input: finiteHugeRate, output: '$1.00', cache: '$0.30' })
-  assert.equal(probe.estimateCost(overflowUsage, overflowCatalog), null,
-    'estimateCost must refuse a weighted sum that overflows to Infinity')
-  const overflow = load({
-    queries: {
-      usage: { data: { usage: overflowUsage } },
-      'live-prices': { data: overflowCatalog },
-    },
-  })
-  assertExactCostSurface(overflow, '—', forbidden)
-  // Exponential-notation boundary: a finite 1e21 amount cannot render in
-  // fixed-decimal money form. Both paths refuse — an actual charge of 1e21
-  // and an estimate whose amount is exactly 1e21 (1e6 tokens at a
-  // $1e21/MTok rate: 1e6 × 1e21 / 1e6).
-  const expActual = load({
-    queries: {
-      usage: { data: { usage: ctxUsage({ cost_status: 'actual', cost_usd: 1e21 }) } },
-      'live-prices': { data: catalog({ input: '$1.00', output: '$1.00', cache: '$0.30' }) },
-    },
-  })
-  assertExactCostSurface(expActual, '—', forbidden)
-  const expRate = '$1' + '0'.repeat(21)
-  assert.equal(probe.rate(expRate), 1e21, 'fixture premise: rate parses to exactly 1e21')
-  const expUsage = ctxUsage()
-  const expCatalog = catalog({ input: expRate, output: '$1.00', cache: '$0.30' })
-  assert.equal(1_000_000 * probe.rate(expRate) / 1_000_000, 1e21,
-    'fixture premise: the estimated amount is exactly 1e21')
-  assert.equal(probe.estimateCost(expUsage, expCatalog), null,
-    'estimateCost must refuse an amount that is not fixed-decimal renderable')
-  const expEstimate = load({
-    queries: {
-      usage: { data: { usage: expUsage } },
-      'live-prices': { data: expCatalog },
-    },
-  })
-  assertExactCostSurface(expEstimate, '—', forbidden)
+  input: 1_000_000, output: 0, cache_read: 0, cache_write: 0,
+  context_used: 50_000, context_max: 200_000, context_percent: 25,
+  total: 1_000_000, ...over,
 })
 
 test('CTX: query uses session.stats with the focused session id', async () => {
-  const usage = ctxUsage({ cost_status: 'actual', cost_usd: 1 })
+  const usage = ctxUsage()
   const p = load({ queries: { usage: { data: { usage } } }, requests: { 'session.stats': { usage } } })
   p.ContextChip({})
   const q = p.__recorded.find(x => x.queryKey[1] === 'usage')
@@ -761,16 +295,15 @@ test('CTX: a genuine stats failure propagates instead of reading as empty', asyn
   await assert.rejects(() => q.queryFn(), /gateway down/)
 })
 
-test('CTX: flat payload variants are normalised (cost, prompt, cache hit)', () => {
+test('CTX: flat payload variants are normalised (prompt, cache hit)', () => {
   const p = load({
     queries: {
-      usage: { data: { model: 'gpt-6-sol', cost_status: 'actual', cost_usd: 0.5,
+      usage: { data: {
         input_tokens: 10, output_tokens: 2, prompt_tokens: 20, cache_hit_pct: 33,
         context_used: 5, context_max: 10, total_tokens: 12 } },
     },
   })
   const text = textOf(p.ContextChip({}))
-  assert.ok(text.includes('$0.50'), text)
   assert.ok(text.includes('33%'), text)
 })
 
@@ -838,69 +371,6 @@ test('TOOLS: REST path carries the encoded session id', async () => {
   assert.equal(restCalls[0].path, `/summary?session=${encodeURIComponent(SID)}`)
 })
 
-test('an absent active provider is MISSING, not another provider\'s rates', () => {
-  const p = load()
-  // catalog names provider A, but only B exists and prices the model.
-  const out = p.resolveLiveRates({
-    provider: 'A',
-    providers: [{ slug: 'B', pricing: { 'gpt-6-sol': { input: '$1.00', output: '$1.00' } } }],
-  }, 'gpt-6-sol', 'A')
-  assert.equal(out.state, 'missing')
-  assert.equal(out.rates, null)
-
-  // active row present but pricing explicitly null
-  const nullPricing = p.resolveLiveRates({
-    provider: 'A',
-    providers: [
-      { slug: 'A', pricing: null },
-      { slug: 'B', pricing: { 'gpt-6-sol': { input: '$1.00', output: '$1.00' } } },
-    ],
-  }, 'gpt-6-sol', 'A')
-  assert.equal(nullPricing.state, 'missing')
-})
-
-test('paid-equivalent must not borrow the free tier\'s write rate', () => {
-  const p = load()
-  const usage = { model: 'gpt-6-sol:free', provider: 'A', cost_status: 'unknown', input: 0, output: 0,
-    cache_read: 0, cache_write: 1_000_000 }
-  const out = p.estimateCost(usage, catalog({
-    free: true,
-    write: '$0.10',                                     // outer free-tier write rate
-    paid_equivalent: { input: '$3.00', output: '$9.00', cache: '$0.30' },  // no write rate
-  }, { model: 'gpt-6-sol:free' }))
-  assert.equal(out, null, 'an unpriced paid-equivalent write component must refuse')
-})
-
-test('cost status and amount come from one level (no mixed pairing)', () => {
-  const p = load({
-    queries: {
-      usage: { data: {
-        model: 'gpt-6-sol',
-        session_estimated_cost_usd: 0,                  // top-level estimate
-        usage: { cost_status: 'actual', cost_usd: 1.25,   // authoritative nested charge
-          input: 10, output: 1, context_used: 5, context_max: 10, total: 11 },
-      } },
-    },
-  })
-  const text = textOf(p.ContextChip({}))
-  assert.ok(text.includes('$1.25'), `nested actual charge must win: ${text}`)
-  assert.ok(!text.includes('$0.00'), text)
-  assert.ok(!text.includes('Actual'), text)
-  assert.ok(!text.includes('(Unknown)'), text)
-})
-
-test('a failed pricing refetch suppresses the cached estimate', () => {
-  const p = load({
-    queries: {
-      usage: { data: { usage: ctxUsage() } },
-      'live-prices': { data: catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' }), isError: true },
-    },
-  })
-  const text = textOf(p.ContextChip({}))
-  assert.ok(text.includes('—'), text)
-  assert.ok(!text.includes('$3.00'), `stale estimate must not render: ${text}`)
-})
-
 test('malformed envelopes are rejected, not rendered as empty', async () => {
   const p = load({ queries: { 'mcp-servers': { data: [] }, usage: { data: {} } } })
   p.McpChip({})
@@ -921,12 +391,6 @@ test('malformed envelopes are rejected, not rendered as empty', async () => {
     () => emptyStats.__recorded.find(x => x.queryKey[1] === 'usage').queryFn(),
     /malformed session usage/)
 
-  const badPrices = load({ queries: { usage: { data: { usage: ctxUsage() } } },
-    requests: { 'model.options': { model: 'x' } } })
-  badPrices.ContextChip({})
-  await assert.rejects(
-    () => badPrices.__recorded.find(x => x.queryKey[1] === 'live-prices').queryFn(),
-    /malformed model.options/)
 })
 
 test('TOOLS rejects malformed, wrong-session and inconsistent bodies', async () => {
@@ -954,11 +418,10 @@ test('TOOLS rejects malformed, wrong-session and inconsistent bodies', async () 
 
 test('CTX: a failed usage refetch renders unavailable, not stale numbers', () => {
   const p = load({
-    queries: { usage: { data: { usage: ctxUsage({ cost_status: 'actual', cost_usd: 5 }) }, isError: true } },
+    queries: { usage: { data: { usage: ctxUsage() }, isError: true } },
   })
   const text = textOf(p.ContextChip({}))
   assert.ok(text.includes('CTX !'), text)
-  assert.ok(!text.includes('$5.00'), 'cached numbers must not be presented as current')
 })
 
 test('CTX rejects a reply that names another session', async () => {
@@ -984,84 +447,12 @@ test('CTX: nested token aliases normalise instead of rendering zero', () => {
 test('CTX: booleans, blanks and nulls are missing, not zero', () => {
   const p = load()
   const u = p.normaliseUsage({
-    session_cost_status: 'actual',
-    session_estimated_cost_usd: false,
     input_tokens: '   ',
     output_tokens: 5,
     total_tokens: 5,
   })
-  assert.equal(u.cost_usd, null, 'a boolean is not a charge')
   assert.equal(u.input, null, 'a blank string is not a count')
   assert.equal(u.output, 5)
-})
-
-test('CTX: a routing change suspends the estimate until the catalog catches up', () => {
-  const p = load({
-    queries: {
-      usage: { data: { usage: ctxUsage({ cost_status: 'unknown', provider: 'cpa-main' }) } },
-      'live-prices': { data: { ...catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' }),
-        provider: 'other-pool' } },
-    },
-  })
-  const text = textOf(p.ContextChip({}))
-  assert.ok(text.includes('—'), text)
-  assert.ok(!text.includes('$3.00'), `a stale catalog must not price the answer: ${text}`)
-})
-
-test('CTX: provider cache isolation — a cached catalog for provider A never prices provider B', () => {
-  // Both providers price the same model, at different rates. The stub cache
-  // holds ONLY provider A's catalog, under A's full query key. Rendering a
-  // session routed via B must show Unknown (B's fetch is outstanding; A's
-  // cached entry must not satisfy B's key), then B's own price once B's
-  // catalog lands under B's key.
-  const catalogA = catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' },
-    { provider: 'pool-a' })
-  const catalogB = catalog({ input: '$7.00', output: '$14.00', cache: '$0.70' },
-    { provider: 'pool-b' })
-  const keyA = JSON.stringify(['sessemetry', 'live-prices', SID, 'gpt-6-sol', 'pool-a'])
-  const keyB = JSON.stringify(['sessemetry', 'live-prices', SID, 'gpt-6-sol', 'pool-b'])
-  const usageB = ctxUsage({ cost_status: 'unknown', provider: 'pool-b' })
-
-  const switched = load({ queries: {
-    usage: { data: { usage: usageB } },
-    [keyA]: { data: catalogA },
-    // pool-b's key deliberately absent: its fetch has not landed.
-  } })
-  const switchedText = textOf(switched.ContextChip({}))
-  assertExactCostSurface(switched, '—')
-  assert.ok(!switchedText.includes('$3.00') && !switchedText.includes('~$3.00')
-    && !switchedText.includes('$7.00'),
-    `neither provider's price may appear before B's catalog lands: ${switchedText}`)
-
-  const landed = load({ queries: {
-    usage: { data: { usage: usageB } },
-    [keyA]: { data: catalogA },
-    [keyB]: { data: catalogB },
-  } })
-  // B's exact price: ctxUsage defaults give input 1,000,000 tokens at
-  // $7.00/MTok → $7.00 on the toolbar. Anything else is a wrong-provider
-  // or fabricated figure.
-  assertExactCostSurface(landed, '$7.00')
-
-  // Positive cache control: provider A under its own key renders A's price.
-  const usageA = ctxUsage({ cost_status: 'unknown', provider: 'pool-a' })
-  const ownA = load({ queries: {
-    usage: { data: { usage: usageA } },
-    [keyA]: { data: catalogA },
-  } })
-  assertExactCostSurface(ownA, '$3.00')
-})
-
-test('CTX: pricing query key carries session, model and provider', () => {
-  const p = load({
-    queries: {
-      usage: { data: { usage: ctxUsage({ model: 'gpt-6-sol', provider: 'cpa-main' }) } },
-      'live-prices': { data: catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' }) },
-    },
-  })
-  p.ContextChip({})
-  const q = p.__recorded.find(x => x.queryKey[1] === 'live-prices')
-  assert.equal(JSON.stringify(q.queryKey.slice(2)), JSON.stringify([SID, 'gpt-6-sol', 'cpa-main']))
 })
 
 test('MCP: an unknown tool count renders "?t", never 0', () => {
@@ -1079,32 +470,10 @@ test('MCP: a bad tool count is rejected by the query', async () => {
     () => p.__recorded.find(x => x.queryKey[1] === 'mcp-servers').queryFn(), /malformed tool count/)
 })
 
-test('provider isolation holds when the catalog omits its own provider', () => {
-  const p = load()
-  const catalogNoProvider = {
-    providers: [{ slug: 'B', pricing: { 'gpt-6-sol': { input: '$1.00', output: '$1.00' } } }],
-  }
-  // Usage says the session runs on A and the catalog does not confirm A, so no
-  // rate in it may be used — even B's, and even if A were priced.
-  const out = p.resolveLiveRates(catalogNoProvider, 'gpt-6-sol', 'A')
-  assert.equal(out.state, 'unverified')
-  const withA = { provider: undefined, providers: [
-    { slug: 'A', pricing: { 'gpt-6-sol': { input: '$9.00', output: '$9.00' } } }] }
-  assert.equal(p.resolveLiveRates(withA, 'gpt-6-sol', 'A').state, 'unverified',
-    'an unconfirmed marker is not confirmation, even for the right row')
-  const usage = { model: 'gpt-6-sol', provider: 'A', cost_status: 'unknown',
-    input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
-  assert.equal(p.estimateCost(usage, catalogNoProvider), null)
-})
-
 test('nested cache_write_tokens is normalised (no silent zero)', () => {
   const p = load()
   const u = p.normaliseUsage({ usage: { input_tokens: 1, cache_write_tokens: 5000, total_tokens: 5001 } })
   assert.equal(u.cache_write, 5000)
-  const usage = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown', input: 0, output: 0,
-    cache_read: 0, cache_write: u.cache_write }
-  // write rate absent -> refuse rather than price writes at zero
-  assert.equal(p.estimateCost(usage, catalog({ input: '$2.00', output: '$10.00', cache: '$0.20' })), null)
 })
 
 test('a nested session id that disagrees with the focused chat is rejected', async () => {
@@ -1148,32 +517,6 @@ test('TOOLS rejects a status breakdown that contradicts the totals', async () =>
   }
 })
 
-test('provider isolation: a provider-less catalog never prices confirmed usage', () => {
-  const p = load()
-  // The session is routed through A; the catalog prices only B and declares no
-  // active provider. A's price is unknown, so nothing may be borrowed.
-  const cat = { providers: [{ slug: 'B', pricing: { 'gpt-6-sol': { input: '$3.00', output: '$12.00', cache: '$0.30' } } }] }
-  assert.equal(p.resolveLiveRates(cat, 'gpt-6-sol', 'A').state, 'unverified')
-  assert.equal(p.estimateCost({ model: 'gpt-6-sol', provider: 'A', cost_status: 'unknown',
-    input: 1_000_000, output: 0, cache_read: 0 }, cat), null)
-  // And with no provider named by usage, nothing is guessed from the catalog.
-  assert.equal(p.resolveLiveRates(cat, 'gpt-6-sol').state, 'unverified')
-})
-
-test('nested cache_write_tokens is normalised and priced', () => {
-  const p = load()
-  const u = p.normaliseUsage({ model: 'gpt-6-sol', provider: 'cpa-main',
-    usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_tokens: 0,
-      cache_write_tokens: 1_000_000 } })
-  assert.equal(u.cache_write, 1_000_000, 'the nested write alias must not be dropped')
-  u.cost_status = 'unknown'
-  const withRate = p.estimateCost(u, catalog({ input: '$3.00', output: '$12.00',
-    cache: '$0.30', write: '$3.75' }))
-  assert.ok(withRate && withRate.amount > 3, `write tokens must be billed: ${JSON.stringify(withRate)}`)
-  // ...and the write-rate requirement still refuses when that rate is absent.
-  assert.equal(p.estimateCost(u, catalog({ input: '$3.00', output: '$12.00', cache: '$0.30' })), null)
-})
-
 test('a nested session identifier is rejected too', async () => {
   const p = load({ queries: { usage: { data: {} } },
     requests: { 'session.stats': { usage: { session_id: 'other-chat', total_tokens: 50 } } } })
@@ -1198,7 +541,7 @@ test('the focusedUsage fallback needs a focused session and matching identity', 
   const text = textOf(mine.ContextChip({}))
   // Expected counters use the same bare toLocaleString() as the runtime, so
   // grouping follows the host locale while the digits asserted stay exact.
-  assert.ok(text.includes('424.2k/1049k 40%'), `matching projection counters must render: ${text}`)
+  assert.ok(text.includes('424.2k/1049k | 40%'), `matching projection counters must render: ${text}`)
   assert.ok(text.includes((13023).toLocaleString()), text)
   assert.ok(text.includes((12345).toLocaleString()), text)
   assert.ok(!text.includes('CTX !'), text)
@@ -1251,51 +594,6 @@ test('MCP: an all-disabled configuration knows its total is zero', () => {
   assert.ok(!label.includes('?t'), label)
 })
 
-test('CTX: a half-reported cache block refuses instead of billing a zero', () => {
-  const p = load()
-  // cache_write reported, cache_read omitted -> the read side is unknown
-  const u = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown',
-    input: 1_000_000, output: 0, cache_write: 1_000_000 }
-  assert.equal(p.estimateCost(u, catalog({ input: '$3.00', output: '$12.00',
-    cache: '$0.30', write: '$3.75' })), null, 'a one-sided cache block cannot be priced')
-})
-
-test('estimator refuses prompt-derived cache reads when both cache counters are absent', () => {
-  const p = load()
-  // Legacy inference would have derived reads as prompt - input - writes.
-  const inferred = { model: 'gpt-6-sol', provider: 'cpa-main', cost_status: 'unknown',
-    input: 1_000_000, output: 0, prompt: 1_500_000 }
-  const priced = catalog({ input: '$3.00', output: '$12.00', cache: '$0.30', write: '$3.75' })
-  assert.equal(p.estimateCost(inferred, priced), null,
-    'absent cache counters must not be reconstructed from prompt')
-
-  const omitted = load({
-    queries: {
-      usage: { data: { usage: (() => {
-        const usage = ctxUsage({ prompt: 1_500_000 })
-        delete usage.cache_read
-        delete usage.cache_write
-        return usage
-      })() } },
-      'live-prices': { data: priced },
-    },
-  })
-  assertExactCostSurface(omitted, '—')
-
-  const explicitNull = load({
-    queries: {
-      usage: { data: { usage: { ...ctxUsage({ prompt: 1_500_000 }), cache_read: null, cache_write: null } } },
-      'live-prices': { data: priced },
-    },
-  })
-  assertExactCostSurface(explicitNull, '—')
-
-  // Positive control: explicitly reported counters price normally.
-  const explicit = p.estimateCost({ ...inferred, cache_read: 500_000, cache_write: 0 }, priced)
-  assert.ok(explicit && Math.abs(explicit.amount - 3.15) < 0.01,
-    `explicit counters must price: ${JSON.stringify(explicit)}`)
-})
-
 test('CTX: negative and fractional counters are rejected, not displayed', () => {
   const p = load()
   const u = p.normaliseUsage({ input_tokens: -5, output_tokens: 2.5, total_tokens: 10 })
@@ -1305,6 +603,108 @@ test('CTX: negative and fractional counters are rejected, not displayed', () => 
   // a zero-sized window is not a window
   const w = p.normaliseUsage({ context_max: 0, input_tokens: 1 })
   assert.equal(w.context_max, null)
+})
+
+
+// ---------------------------------------------------------------- CTX display
+
+test('CTX: toolbar label puts the | divider before the percentage and carries no cost', () => {
+  const p = load({ queries: { usage: { data: { usage: ctxUsage() } } } })
+  const chip = p.ContextChip({})
+  const label = chipLabelOf(chip)
+  assert.equal(label, 'CTX 50.0k/200k | 25%')
+  const text = textOf(chip)
+  assert.ok(!text.includes('$'), `no cost may render: ${text}`)
+  assert.ok(!text.includes('cost'), `no cost row may render: ${text}`)
+  assert.ok(!text.includes('| —'), `stale cost divider must be gone: ${text}`)
+})
+
+test('CTX: notification carries percentage context only, never cost', () => {
+  const p = load({ queries: { usage: { data: { usage: ctxUsage() } } } })
+  const chip = p.ContextChip({})
+  const clickable = (function find(node) {
+    if (!node || typeof node !== 'object') return null
+    if (node.onClick) return node
+    return find(node.children)
+  })(chip)
+  clickable.onClick()
+  assert.equal(p.__notifications.length, 1)
+  assert.equal(p.__notifications[0].title, 'Session usage')
+  assert.equal(p.__notifications[0].message, '25% context')
+  assert.ok(!p.__notifications[0].message.includes('$'))
+  assert.ok(!p.__notifications[0].detail.includes('cost'))
+})
+
+test('CTX: hover panel shows live tok/s from fractional tokens_per_s', () => {
+  const p = load({ queries: { usage: { data: { input_tokens: 10, output_tokens: 2,
+    total_tokens: 12, tokens_per_s: 42.66 } } } })
+  const u = p.normaliseUsage({ input_tokens: 10, output_tokens: 2, total_tokens: 12,
+    tokens_per_s: 42.66 })
+  assert.equal(u.avg_tps, 42.66, 'fractional throughput must survive normalisation')
+  const chip = p.ContextChip({})
+  const rows = tooltipRowsOf(p, chip)
+  const speed = rows.find(([name]) => name === 'live tok/s')
+  assert.ok(speed, `expected a live tok/s row in ${JSON.stringify(rows)}`)
+  assert.equal(speed[1], '42.7 tok/s')
+})
+
+test('CTX: hover panel omits live tok/s when absent and rejects negative throughput', () => {
+  const p = load({ queries: { usage: { data: { usage: ctxUsage() } } } })
+  const rows = tooltipRowsOf(p, p.ContextChip({}))
+  assert.ok(!rows.some(([name]) => name === 'live tok/s'), JSON.stringify(rows))
+  const u = p.normaliseUsage({ input_tokens: 10, output_tokens: 2, total_tokens: 12,
+    tokens_per_s: -3 })
+  assert.equal(u.avg_tps, null, 'negative throughput is not telemetry')
+})
+
+test('CTX: no pricing query or model.options request is made', async () => {
+  const usage = ctxUsage()
+  const p = load({
+    queries: { usage: { data: { usage } } },
+    requests: { 'session.stats': { usage } },
+  })
+  p.ContextChip({})
+  const keys = p.__recorded.map(q => q.queryKey[1])
+  assert.equal(JSON.stringify(keys), JSON.stringify(['usage']))
+  const q = p.__recorded.find(x => x.queryKey[1] === 'usage')
+  assert.equal(typeof q.queryFn, 'function')
+  await q.queryFn()
+  assert.equal(p.__calls.length, 1)
+  assert.equal(p.__calls[0].method, 'session.stats')
+  assert.equal(p.__calls[0].params.session_id, SID)
+  assert.ok(!p.__calls.some(c => c.method === 'model.options' || /pric/i.test(c.method)))
+})
+
+test('CTX: reconstructed session.stats shape normalises nested counters without cost', () => {
+  // Reconstructed from a session database row (not a live RPC capture):
+  // counters nested under usage, cost fields present but ignored, and
+  // throughput (55.5) is a synthetic fractional value for parser coverage.
+  const body = {
+    model: 'deepseek/deepseek-v4.1-flash',
+    provider: 'cpa-main',
+    session_id: 'captured-session',
+    usage: {
+      input_tokens: 182188, output_tokens: 66471, cache_read_tokens: 5170176,
+      cache_write_tokens: 0, reasoning_tokens: 40039,
+    },
+    session_cost_status: 'unknown',
+    session_estimated_cost_usd: 0.0,
+    tokens_per_s: 55.5,
+  }
+  const p = load({ queries: { usage: { data: body } } })
+  const u = p.normaliseUsage(body)
+  assert.equal(u.session, 'captured-session')
+  assert.equal(u.input, 182188)
+  assert.equal(u.output, 66471)
+  assert.equal(u.cache_read, 5170176)
+  assert.equal(u.cache_write, 0)
+  assert.equal(u.reasoning, 40039)
+  assert.equal(u.avg_tps, 55.5)
+  assert.equal(u.cost_status, undefined)
+  assert.equal(u.cost_usd, undefined)
+  const text = textOf(p.ContextChip({}))
+  assert.ok(!text.includes('$'), text)
+  assert.ok(!text.includes('cost'), text)
 })
 
 // ------------------------------------------------------------------ packaging

@@ -1,12 +1,10 @@
 /**
  * Sessemetry — session telemetry chips for the Hermes desktop status bar:
  * TOOLS (tool-call success rate from a local ledger), MCP (server health),
- * CTX (context, tokens, cost).
+ * CTX (context and tokens).
  *
  * No bundled data of any kind: every figure is read at render time from the
- * gateway (session.stats, mcp.servers.status, model.options) or from the local
- * ledger. When the gateway cannot price a model yet, cost renders as "—"
- * rather than an invented number.
+ * gateway (session.stats, mcp.servers.status) or from the local ledger.
  *
  * Install: copy this package to <hermes home>/plugins/sessemetry/
  * Reload:  Ctrl+K -> "Reload desktop plugins"
@@ -53,167 +51,6 @@ const fmtMs = ms =>
   ms >= 10_000 ? `${Math.round(ms / 1000)}s`
     : ms >= 1000 ? `${(ms / 1000).toFixed(1)}s`
       : `${Math.round(ms)}ms`
-
-/** "$12.50" | "free" -> 12.5 | 0 | null (unparseable). */
-const rate = value => value === 'free' ? 0 :
-  typeof value === 'string' && /^\$\d+(?:\.\d+)?$/.test(value)
-    ? Number(value.slice(1)) : null
-
-/* ------------------------------------------------------------------ pricing */
-
-/** Pricing resolution states. Only OK yields a figure; everything else renders
- * as unavailable so an unknown cost is never shown as a number. */
-const PRICE_OK = 'ok'
-const PRICE_MISSING = 'missing'      // the gateway prices nothing for this model
-const PRICE_AMBIGUOUS = 'ambiguous'  // several providers, no active one identified
-const PRICE_UNVERIFIED = 'unverified' // the catalog does not confirm the session's provider
-
-/** Resolve a model's published rates from the LIVE gateway catalog.
- *
- * Contract (deliberately strict):
- *  - the session's active provider wins outright; if it has no price for the
- *    model, nothing is borrowed from another provider;
- *  - with no active provider, a match is accepted only when exactly one
- *    provider prices the model; several distinct prices are ambiguous and
- *    refused rather than guessed.
- *
- * @returns {{state: string, rates: object|null}}
- */
-function resolveLiveRates(catalog, model, provider) {
-  const id = text(model)
-  if (!catalog || typeof catalog !== 'object' || !Array.isArray(catalog.providers)) {
-    return { state: PRICE_MISSING, rates: null }
-  }
-  if (!id) return { state: PRICE_MISSING, rates: null }
-
-  const priceFor = row => {
-    if (!row || !row.pricing || typeof row.pricing !== 'object') return null
-    if (row.pricing[id]) return row.pricing[id]
-    const matches = Object.keys(row.pricing)
-      .filter(key => key.slice(key.indexOf('/') + 1) === id)
-    return matches.length === 1 ? row.pricing[matches[0]] : null
-  }
-
-  // ONE provider-confirmation rule, applied to estimation as well as rendering:
-  // usage must NAME its provider and the catalog must confirm it. An omitted
-  // provider is unconfirmed routing, not a license to guess from the catalog.
-  const expected = text(provider)
-  if (!expected || text(catalog.provider) !== expected) {
-    return { state: PRICE_UNVERIFIED, rates: null }
-  }
-
-  // A confirmed provider is authoritative: if its row is absent, or carries no
-  // price for the model, the result is MISSING — it is never borrowed.
-  const active = catalog.providers.find(p => p && p.slug === expected)
-  const rates = active ? priceFor(active) : null
-  return rates ? { state: PRICE_OK, rates } : { state: PRICE_MISSING, rates: null }
-}
-
-/** The single estimation path. Live rates only; refuses rather than improvising
- * when a required component (e.g. a cache-write rate) is absent, so a live
- * estimate can never be padded with a stale bundled number.
- *
- * `kind` is 'published' (the routed model's own rates) or 'paid-equivalent'
- * (a `:free` model priced at its base model's rates).
- */
-function estimateCost(usage, catalog) {
-  if (!usage) return null
-  const status = text(usage.cost_status).toLowerCase()
-  if (status === 'actual') return null           // a real charge needs no estimate
-  const model = text(usage.model)
-  if (!model) return null
-
-  const { state, rates } = resolveLiveRates(catalog, model, text(usage.provider))
-  if (state !== PRICE_OK || !rates) return null
-
-  let effective = rates
-  let kind = 'published'
-  if (rates.free === true) {
-    // A free tier publishes $0: only its base model's rates are meaningful.
-    if (!rates.paid_equivalent) return null
-    effective = rates.paid_equivalent
-    kind = 'paid-equivalent'
-  }
-  // Unit guard: the estimate divides by 1M. That divisor is the gateway's
-  // per-million contract; a declared unit must match it exactly.
-  const PER_MILLION_UNITS = new Set([
-    'per_1m_tokens', 'per1mtokens', 'per_million_tokens', 'per_million',
-    'per_1m', 'per1m', 'per_million_token', 'per_1m_token',
-    'per million tokens', 'per million token', 'per 1m tokens',
-  ])
-  // Presence matters, not just value: an absent unit field is the verified
-  // legacy unitless spelling; any present unit must be per-million.
-  const UNIT_FIELDS = ['unit', 'units', 'pricing_unit']
-  const declaredUnits = [rates, effective, rates.paid_equivalent]
-    .filter(row => row && typeof row === 'object')
-    .flatMap(row => UNIT_FIELDS
-      .filter(field => field in row)
-      .map(field => typeof row[field] === 'string' ? row[field].trim().toLowerCase() : null))
-  if (declaredUnits.length
-      && (declaredUnits.some(u => u === null || !PER_MILLION_UNITS.has(u))
-        || new Set(declaredUnits).size !== 1)) return null
-
-  const input = number(usage.input)
-  const output = number(usage.output)
-  // A cache block that reports one side only is not evidence that the other is
-  // zero, so both sides must be present or absent together.
-  const readsSeen = number(usage.cache_read)
-  const writesSeen = number(usage.cache_write)
-  if ((readsSeen === null) !== (writesSeen === null)) return null
-  if (readsSeen === null) return null
-  const reads = readsSeen
-  const writes = writesSeen
-  if (input === null || output === null || reads === null) return null
-  if ([input, output, reads, writes].some(v => v < 0)) return null
-  if (input + output + reads + writes === 0) return null
-
-  const r = [rate(effective.input), rate(effective.output), rate(effective.cache)]
-  if (r[0] === null || r[1] === null || (reads > 0 && r[2] === null)) return null
-  // Zero-usage components are omitted, never priced at a synthesized free
-  // zero rate.
-  let amount = input * r[0] + output * r[1]
-  if (reads > 0) amount += reads * r[2]
-  if (writes > 0) {
-    const writeRate = rate(effective.write ?? effective.cache_write)
-    if (writeRate === null) return null
-    amount += writes * writeRate
-  }
-  amount /= 1_000_000
-  // Totality: finite operands can still overflow in the weighted sum. The
-  // money contract rejects any non-renderable amount.
-  if (money(amount) === null) return null
-  return { amount, kind }
-}
-
-/** Known costs render as money; every unknown cost is simply Unknown. */
-function costView(usage, reportedCost, estimate) {
-  const status = text(usage && usage.cost_status).toLowerCase()
-  if (status === 'actual' && reportedCost !== null) {
-    // Actual charges pass the same money contract before rendering.
-    const amount = money(reportedCost)
-    if (amount !== null) return { amount, approximate: false }
-  }
-  if (estimate && money(estimate.amount) !== null) {
-    return { amount: estimate.amount, approximate: true }
-  }
-  return { amount: null, approximate: false }
-}
-
-/** Money text: an unavailable cost is "—"; known costs are exactly
- * $XXX.XX (two decimals). Approximate estimates keep the "~" prefix. */
-function fmtCost(cost) {
-  const amount = cost.amount
-  if (amount === null || amount === undefined) return '—'
-  return `${cost.approximate ? '~' : ''}$${amount.toFixed(2)}`
-}
-
-/** Toolbar text: ONLY "—" (unknown) or $XXX.XX — no "~" estimate prefix,
- * no labels. The tooltip keeps fmtCost's "~" marking (detail surface);
- * the toolbar chip itself is money-or-dash, two decimals, nothing else. */
-function toolbarCost(cost) {
-  if (cost.amount === null || cost.amount === undefined) return '—'
-  return `$${cost.amount.toFixed(2)}`
-}
 
 /* ---------------------------------------------------------------- primitives */
 
@@ -346,14 +183,10 @@ const counter = v => {
   const n = number(v)
   return n !== null && Number.isInteger(n) && n >= 0 ? n : null
 }
-/** Charges are fractional and non-negative. One money contract for actual
- * and estimated amounts alike: finite, nonnegative, and renderable in the
- * fixed-decimal money format. (1e21).toFixed(2) is "1e+21" — not money —
- * so exponential notation at any magnitude is refused, not formatted. */
-const money = v => {
+/** Throughput rates are finite and non-negative; fractional values are valid. */
+const rateNumber = v => {
   const n = number(v)
-  if (n === null || !Number.isFinite(n) || n < 0) return null
-  return /^\d+\.\d\d$/.test(n.toFixed(2)) ? n : null
+  return n !== null && n >= 0 ? n : null
 }
 /** A percentage is bounded 0..100. */
 const percent = v => {
@@ -375,9 +208,14 @@ function normaliseUsage(body) {
     }
     return null
   }
+  const pickRate = (...values) => {
+    for (const v of values) {
+      const n = rateNumber(v)
+      if (n !== null) return n
+    }
+    return null
+  }
   const usage = {
-    model: text(body.model) || text(inner && inner.model) || '',
-    provider: text(body.provider) || text(inner && inner.provider) || '',
     session: text(body.session_id) || text(body.session) ||
       text(inner && inner.session_id) || text(inner && inner.session) || '',
     sessions: [text(body.session_id), text(body.session),
@@ -396,24 +234,10 @@ function normaliseUsage(body) {
     })(),
     context_percent: percent(pick(inner && inner.context_percent, body.context_percent)),
     total: pick(inner && inner.total, inner && inner.total_tokens, body.total_tokens, body.total),
-    avg_tps: pick(inner && inner.avg_tps, body.tokens_per_s),
+    avg_tps: pickRate(inner && inner.avg_tps, body.tokens_per_s),
     compressions: pick(inner && inner.compressions, body.compression_count),
-    reasoning: pick(inner && inner.reasoning, body.reasoning_tokens),
+    reasoning: pick(inner && inner.reasoning, inner && inner.reasoning_tokens, body.reasoning_tokens, body.reasoning),
   }
-  // Cost status and amount are one authoritative pair chosen by field FAMILY:
-  const family = obj => {
-    if (!obj) return null
-    if (obj.session_cost_status !== undefined || obj.session_estimated_cost_usd !== undefined) {
-      return { status: obj.session_cost_status, amount: obj.session_estimated_cost_usd }
-    }
-    if (obj.cost_status !== undefined || obj.cost_usd !== undefined) {
-      return { status: obj.cost_status, amount: obj.cost_usd }
-    }
-    return null
-  }
-  const pair = family(inner) || family(body) || { status: undefined, amount: undefined }
-  usage.cost_status = pair.status
-  usage.cost_usd = money(pair.amount)
   // A payload must carry at least one real counter to be usable.
   const counters = ['input', 'output', 'total', 'context_used', 'context_max']
   if (!counters.some(k => usage[k] !== null)) return null
@@ -464,27 +288,6 @@ function ContextChip() {
     ? normaliseUsage(data)
     : liveMismatch ? null : liveUsage
 
-  const reportedCost = usage ? money(usage.cost_usd) : null
-  const reportedStatus = text(usage && usage.cost_status).toLowerCase()
-  const needsPricing = Boolean(sid && usage && reportedStatus !== 'actual')
-  const { data: catalog, isError: pricingFailed } = useQuery({
-    // Session + model + provider: a routing change must not reuse another
-    // session's cached live prices.
-    queryKey: [ID, 'live-prices', sid || 'none',
-      text(usage && usage.model) || 'none', text(usage && usage.provider) || 'any'],
-    queryFn: async () => {
-      const result = await host.request('model.options', { session_id: sid, explicit_only: true })
-      if (!result || typeof result !== 'object' || !Array.isArray(result.providers)) {
-        throw new Error('malformed model.options reply')
-      }
-      return result
-    },
-    enabled: needsPricing,
-    staleTime: 60_000,
-    refetchInterval: 60_000,
-    retry: 1
-  })
-
   // A failed refetch must not present cached numbers as current telemetry.
   if (isError) {
     return jsx('span', {
@@ -509,22 +312,11 @@ function ContextChip() {
   const total = usage.total
   const show = v => (v === null || v === undefined ? '—' : v.toLocaleString())
 
-  // The catalog must describe the same provider the session is routed through.
-  const routingStale = Boolean(usage.provider && catalog &&
-    text(catalog.provider) !== usage.provider)
-  const estimate = needsPricing && !pricingFailed && !routingStale
-    ? estimateCost(usage, catalog)
-    : null
-  const cost = costView(usage, reportedCost, estimate)
-  const costText = fmtCost(cost)
-  const costDetail = cost.amount === null ? '—' : costText
-
-  const ctxPart = max !== null && used !== null && max > 0
-    ? `CTX ${(used / 1000).toFixed(1)}k/${(max / 1000).toFixed(0)}k${pct === null ? '' : ` ${pct}%`}`
+  const label = max !== null && used !== null && max > 0
+    ? `CTX ${(used / 1000).toFixed(1)}k/${(max / 1000).toFixed(0)}k${pct === null ? '' : ` | ${pct}%`}`
     : total !== null
       ? `CTX ${total.toLocaleString()} tok`
       : 'CTX —'
-  const label = `${ctxPart} | ${toolbarCost(cost)}`
 
   const rows = [
     ['context', `${show(used)} / ${show(max)}`],
@@ -532,10 +324,9 @@ function ContextChip() {
     ['  in', show(usage.input)],
     ['  out', show(usage.output)],
     ['reasoning', show(usage.reasoning)],
-    ['cost', costDetail],
     usage.cache_hit_pct === null ? null : ['cache hit', `${usage.cache_hit_pct}%`],
     usage.cache_read === null ? null : ['cache read', `${usage.cache_read.toLocaleString()} tokens`],
-    usage.avg_tps === null ? null : ['speed', `${usage.avg_tps.toFixed(1)} tok/s`],
+    usage.avg_tps === null ? null : ['live tok/s', `${usage.avg_tps.toFixed(1)} tok/s`],
     usage.compressions === null ? null : ['compressions', String(usage.compressions)]
   ].filter(Boolean)
   const detail = rows.map(([k, v]) => `${k.trim().padEnd(20)}${v}`).join('\n')
@@ -546,11 +337,11 @@ function ContextChip() {
     children: jsx('button', {
       type: 'button',
       className: chipClass,
-      title: 'Focused-session context and cost',
+      title: 'Focused-session context usage',
       onClick: () => host.notify({
         kind: 'info',
         title: 'Session usage',
-        message: `${pct === null ? 'context —' : `${pct}% context`} | ${costDetail}`,
+        message: `${pct === null ? 'context —' : `${pct}% context`}`,
         detail
       }),
       children: label
