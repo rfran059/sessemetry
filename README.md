@@ -17,6 +17,9 @@ No configuration, no API keys, no services, no bundled data.
 
 Remove with `hermes plugins remove sessemetry`.
 
+<details>
+<summary>Legacy: upgrading from the old standalone recorder, or replacing the standalone TOOLS / MCP / CTX plugins</summary>
+
 ### Upgrading on Windows from the old standalone recorder
 
 The old TOOLS recorder kept its ledger in the legacy Hermes home. Sessemetry
@@ -60,6 +63,8 @@ are happy with the cutover.
 Only one `post_tool_call` recorder should be active: `hermes plugins doctor
 sessemetry` reports `1 hook(s)`, and disabling `tool-health` removes the other.
 
+</details>
+
 **Requirements:** a Hermes build that provides the desktop plugin SDK (`@hermes/plugin-sdk`, `statusBar.right` areas) and plugin dashboard APIs. On a build without those surfaces the chips do not render; the Python recorder loads independently of the desktop half and records whatever tool calls the host emits.
 
 ## What it shows
@@ -78,7 +83,14 @@ The ledger records only: timestamp, tool name, status, duration and session id. 
 
 ## Retention
 
-The ledger is trimmed on either independent limit — 20,000 rows or ~4 MB — keeping the newest suffix that fits both budgets (with 1,000 rows / 8 KB of headroom so the triggering append cannot immediately re-cross them). The check runs on every append (so short-lived CLI processes cannot grow it unbounded) and a profile-scoped lock file serialises the read-modify-replace across processes. A trim can drop the oldest part of a very long session's history; the TOOLS aggregate covers whatever the ledger still holds. If the atomic replace fails under contention (for example a concurrent reader on Windows), retention is best-effort for that append — the new row is still recorded and a later append retries the trim. The dashboard `/summary` endpoint has no plugin-level authentication: deployment assumes Hermes' local gateway/dashboard trust boundary. Do not expose that backend beyond the local/trusted gateway surface without adding authentication in front of it.
+The ledger is trimmed on either independent limit, so it stays bounded automatically:
+
+- **Limits:** 20,000 rows or ~4 MB, whichever is hit first, keeping the newest suffix that fits both budgets (with 1,000 rows / 8 KB of headroom so the triggering append cannot immediately re-cross them).
+- **When it runs:** the check happens on every append, so short-lived CLI processes cannot grow it unbounded. A profile-scoped lock file serialises the read-modify-replace across processes.
+- **Effect on history:** a trim can drop the oldest part of a very long session's history; the TOOLS aggregate covers whatever the ledger still holds.
+- **Contention:** if the atomic replace fails under contention (for example a concurrent reader on Windows), retention is best-effort for that append — the new row is still recorded and a later append retries the trim.
+
+> **Dashboard auth.** The dashboard `/summary` endpoint has no plugin-level authentication: deployment assumes Hermes' local gateway/dashboard trust boundary. Do not expose that backend beyond the local/trusted gateway surface without adding authentication in front of it.
 
 ## Layout
 
