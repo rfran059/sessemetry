@@ -680,8 +680,8 @@ test('CTX: reconstructed session.stats shape normalises nested counters without 
   // counters nested under usage, cost fields present but ignored, and
   // throughput (55.5) is a synthetic fractional value for parser coverage.
   const body = {
-    model: 'deepseek/deepseek-v4.1-flash',
-    provider: 'cpa-main',
+    model: 'example-model',
+    provider: 'example-provider',
     session_id: 'captured-session',
     usage: {
       input_tokens: 182188, output_tokens: 66471, cache_read_tokens: 5170176,

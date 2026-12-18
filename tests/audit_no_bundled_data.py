@@ -147,7 +147,7 @@ HARNESS_VOCABULARY = {
     '/summary?session=${encodeURIComponent(focusedId)}', '1', '1..', '1\\.\\.(\\d+)', '1m', ': ', ':str', ';',
     '<', '<=', '=', '=:({[.!?+-*%<>&|;/', '=:{}[],().&|;!?+-*%<>/', '==', '===', '=>', '>', '>=', '??', '??=',
     'ALLOWED_BYTES_LITERALS', 'ALLOWED_REGEX_LITERALS', 'ALLOWED_STRING_LITERALS',
-    'AppData/Local/hermes/tools/node-26.12.1-win32-x64/node.exe',
+    'SEMMETRY_NODE', 'node.exe',
     'CTX rejects a reply that names another session', 'CTX scope is sid via session.stats',
     'estimateCost', 'costView', 'toolbarCost', 'provider',
     'CTX label separates context from percentage',
@@ -3893,11 +3893,10 @@ def seed_controls() -> list[str]:
 # -------------------------------------------------------------------------- provenance
 
 def _node_executable() -> str:
-    found = shutil.which("node")
-    if found:
-        return found
-    hermes_node = Path.home() / "AppData/Local/hermes/tools/node-26.12.1-win32-x64/node.exe"
-    return str(hermes_node) if hermes_node.exists() else "node"
+    # Portable discovery: an explicit SEMMETRY_NODE override wins, then PATH
+    # (shutil.which applies PATHEXT on Windows). No machine/version-specific paths.
+    override = os.environ.get("SEMMETRY_NODE", "").strip()
+    return override or shutil.which("node") or shutil.which("node.exe") or "node"
 
 
 def _run_node_suite(work: Path):

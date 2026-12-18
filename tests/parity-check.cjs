@@ -100,7 +100,7 @@ if (SKIP) {
 }
 
 const home = hermesHome()
-const base = home ? path.join(home, 'plugins', 'tool-health', 'desktop', 'plugin.js') : null
+const base = process.env.SEMMETRY_TOOL_HEALTH_BASELINE || (home ? path.join(home, 'plugins', 'tool-health', 'desktop', 'plugin.js') : null)
 const present = Boolean(base && fs.existsSync(base))
 
 if (!present) {
@@ -130,7 +130,7 @@ for (const [name, fx] of [['rich', RICH], ['null', null], ['empty', {}]]) {
 }
 
 // --- MCP chip: behavioural comparison against the installed mcp-status-bar ---
-const MCP_BASE = home ? path.join(home, 'desktop-plugins', 'mcp-status-bar', 'plugin.js') : null
+const MCP_BASE = process.env.SEMMETRY_MCP_BASELINE || (home ? path.join(home, 'desktop-plugins', 'mcp-status-bar', 'plugin.js') : null)
 
 /** The rendered chip label (the button's text), flattened. */
 function chipLabel(plugin, fixture) {
